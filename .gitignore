@@ -1,0 +1,36 @@
+# Raw materials, screenshots and temporary exports stay local.
+/.local/
+
+# Credentials and private configuration.
+.env
+.env.*
+*.pem
+*.key
+secrets.json
+secrets.*.json
+*.local.*
+
+# Recordings.
+*.mp3
+*.wav
+*.m4a
+*.aac
+*.ogg
+*.flac
+*.amr
+*.wma
+*.mp4
+*.mov
+*.mkv
+*.webm
+
+# Editor and operating system files.
+.DS_Store
+Thumbs.db
+Desktop.ini
+~$*
+*.tmp
+*.bak
+*.swp
+/.idea/
+/.vscode/
