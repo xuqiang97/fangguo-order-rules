@@ -2,11 +2,12 @@
 
 ## FANG-333 订单选物流规则
 
-2026-11-26 发布 v2.10，交付完整 PRD 和配套 HTML 原型。PRD 写明商家与工厂的操作、五类物流选择、旧配置迁移和验收用例。HTML 可直接用浏览器打开，使用本地示例数据。
+2026-11-26 发布 v2.11。PRD 和配套原型补充了国内兜底与跨境排序的迁移、Temu 美国 Y2 换厂后的面单交接，以及 TikTok 美国本土合作物流按原包交寄。原型使用本地示例数据。
 
 - [订单选物流规则 PRD](FANG-333-订单选物流规则/订单选物流规则-PRD.md)
-- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.10，免登录） · [公开提交 65d1bf4](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/65d1bf4d40bf1684c0fa81dfff39816806f83a9d)
+- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.11，免登录） · [公开提交 bdc31af](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/bdc31afea7fd68253718c05508a18a0fc4f56a95)
 - [原型 HTML 源文件](FANG-333-订单选物流规则/订单选物流规则-原型.html)
+- v2.11 代码核查依据 · [国内兜底候选](现状梳理.md#domestic-fallback-dx-20261126) · [Temu 换厂面单归属](现状梳理.md#temu-y2-first-label-owner-20261126) · [TikTok 原包交寄](现状梳理.md#tiktok-us-handover-20261126)
 - [迁移核查记录](现状梳理.md#logistics-code-evidence-20261126)
 
 ## 2026-11-11 项目初始化记录
