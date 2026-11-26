@@ -2,11 +2,12 @@
 
 ## FANG-333 订单选物流规则
 
-2026-11-26 发布 **v2.14**。尾程迁移保留承运商全系列、具体服务及旧「其他」范围。规则批量停用前可核对影响，换厂后刷新预计网点，停配和删除均可追溯。Amazon / Shopify 按实际可用条件配置，国内地区规则支持按筛选下载 Excel。原型使用示例数据。
+2026-11-26 发布 **v2.15**。商家端、工厂端和蓝马按 Temu 半托或本土分别首次预选。切换模式会清空旧勾选和预览，同一模式仍可跨店预选；旧页迟到的结果不会覆盖当前页。原型使用示例数据。
 
 - [订单选物流规则 PRD](FANG-333-订单选物流规则/订单选物流规则-PRD.md)
-- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.14，免登录） · [公开提交 8294f72](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/8294f722eda0dbd4036a2e732084cbd7f6c4bb2c)
+- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.15，免登录） · [公开提交 e5e1cd8](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/e5e1cd86f0efa286ef3439a417cc0803d79e5127)
 - [原型 HTML 源文件](FANG-333-订单选物流规则/订单选物流规则-原型.html)
+- v2.15 核查依据 · [Temu 首次预选的单模式范围与蓝马切页旧勾选](现状梳理.md#temu-tail-first-preview-mode-20261126)
 - v2.13 核查依据 · [国内子单部分有号时改快递与仅预约](现状梳理.md#domestic-partial-waybill-20261126) · [网点双入口、候选组多仓及 PPY 父单结果](现状梳理.md#resource-tail-review-20261126) · [蓝马与 ERP 网页上传 Temu 原运单及回执](现状梳理.md#lanma-waybill-upload-20261126)
 - v2.12 核查依据 · [指定邮编的多店铺仓与双字段差异](现状梳理.md#tail-postal-warehouse-20261126) · [国内单首次设厂的快递取值](现状梳理.md#domestic-first-factory-20261126) · [蓝马尾程接入身份与提交服务](现状梳理.md#lanma-tail-config-20261126)
 - v2.11 代码核查依据 · [国内兜底候选](现状梳理.md#domestic-fallback-dx-20261126) · [Temu 换厂面单归属](现状梳理.md#temu-y2-first-label-owner-20261126) · [TikTok 原包交寄](现状梳理.md#tiktok-us-handover-20261126)
