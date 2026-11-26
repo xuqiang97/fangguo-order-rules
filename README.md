@@ -5,7 +5,8 @@
 2026-11-26 发布 v2.10，交付完整 PRD 和配套 HTML 原型。PRD 写明商家与工厂的操作、五类物流选择、旧配置迁移和验收用例。HTML 可直接用浏览器打开，使用本地示例数据。
 
 - [订单选物流规则 PRD](FANG-333-订单选物流规则/订单选物流规则-PRD.md)
-- [订单选物流规则交互原型](FANG-333-订单选物流规则/订单选物流规则-原型.html)
+- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.10，免登录） · [公开提交 65d1bf4](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/65d1bf4d40bf1684c0fa81dfff39816806f83a9d)
+- [原型 HTML 源文件](FANG-333-订单选物流规则/订单选物流规则-原型.html)
 - [迁移核查记录](现状梳理.md#logistics-code-evidence-20261126)
 
 ## 2026-11-11 项目初始化记录
