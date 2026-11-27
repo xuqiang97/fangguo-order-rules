@@ -2,10 +2,10 @@
 
 ## FANG-333 订单选物流规则
 
-2026-11-27 发布 **v2.16**。Temu 尾程可逐格核对 Y1/Y2 与站点，半托时效缺失时可查看报价并手选。原型还可处理换厂取面单的矛盾回执和苏州地区配置冲突，核对存量超级快递，并试算一单多种商品型号。原型使用示例数据。
+2026-11-28 发布 **v2.17**。在规则首页可直接设置国内快递的首选和备选，或为 Temu 美国 Y2 选择成本最低的可用服务。订单详情先说明匹配结果和原因，展开可查完整记录；旧账号策略可在独立迁移样例中核对。
 
 - [订单选物流规则 PRD](FANG-333-订单选物流规则/订单选物流规则-PRD.md)
-- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.16，免登录） · [公开提交 69631b7](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/69631b7c6321760c6b1fdc38f3db859dfc22bcea)
+- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.17，免登录） · [公开提交 631702c](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/631702c1b8a12a5dd315af41e1d69114476b7427)
 - [原型 HTML 源文件](FANG-333-订单选物流规则/订单选物流规则-原型.html)
 - v2.15 核查依据 · [Temu 首次预选的单模式范围与蓝马切页旧勾选](现状梳理.md#temu-tail-first-preview-mode-20261126)
 - v2.13 核查依据 · [国内子单部分有号时改快递与仅预约](现状梳理.md#domestic-partial-waybill-20261126) · [网点双入口、候选组多仓及 PPY 父单结果](现状梳理.md#resource-tail-review-20261126) · [蓝马与 ERP 网页上传 Temu 原运单及回执](现状梳理.md#lanma-waybill-upload-20261126)
