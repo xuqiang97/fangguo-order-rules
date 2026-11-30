@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>订单选物流规则 · v2.17 交互原型</title>
+<title>订单选物流规则 · v2.18 交互原型</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",Helvetica,Arial,sans-serif;font-size:13px;color:#303133;background:#f0f2f5;height:100vh;overflow:hidden}
@@ -521,13 +521,19 @@ const CONTROL={'义乌印花厂':{'韵达':['新疆维吾尔自治区','西藏�
 const DISABLED={'深圳一厂':['极兔']};
 const HL_AUTH={'深圳一厂':{'淘宝':['中通','韵达'],'拼多多':['圆通','中通'],'抖店':['韵达']},'义乌印花厂':{'拼多多':['中通']},'东莞定制厂':{'抖店':['圆通']}};
 const customerFallback = new Map();
+const customerFallbackSwitches = new Map();
 function fallbackKey(customer, factory, group) {
   return JSON.stringify([customer, factory, group]);
 }
 function readFallback(customer, factory, group) {
   const key = fallbackKey(customer, factory, group);
-  return allowCustom({cust:customer,fac:factory}) && customerFallback.has(key)
-    ? customerFallback.get(key) : FALLBACK[factory]?.[group]||[];
+  const rows=FALLBACK[factory]?.[group]||[];
+  const sequence=allowCustom({cust:customer,fac:factory})&&customerFallback.get(key);
+  const switches=customerFallbackSwitches.get(key);
+  const ordered=sequence
+    ? [...sequence.map(cp=>rows.find(row=>row.cp===cp)).filter(Boolean),...rows.filter(row=>!sequence.includes(row.cp))]
+    : rows;
+  return ordered.map(row=>({...row,on:switches?.get(row.cp)??row.on}));
 }
 function platformCandidates(platform,rows,virtual){
   const sources=platform==='禾量'?HL_SOURCES:[platform];
@@ -546,9 +552,9 @@ function updateFallback(factory, group, update) {
   if (merchant && !allowCustom({cust:ME,fac:factory})) return;
   const key = fallbackKey(ME,factory,group);
   const prior = merchant ? customerFallback.get(key) : FALLBACK[factory][group];
-  const items = structuredClone(prior || FALLBACK[factory][group]);
+  const items = structuredClone(merchant ? readFallback(ME,factory,group) : prior);
   update(items);
-  if (merchant) customerFallback.set(key,items);
+  if (merchant) customerFallback.set(key,items.map(item=>item.cp));
   else FALLBACK[factory][group]=items;
   showUndo('兜底顺序已调整',()=>{
     if (!merchant) FALLBACK[factory][group]=prior;
@@ -557,10 +563,27 @@ function updateFallback(factory, group, update) {
   });
   render();
 }
+function toggleFallback(factory,group,cp){
+  const base=FALLBACK[factory]?.[group]?.find(row=>row.cp===cp);
+  if(!base)return;
+  const merchant=S.role==='shop';
+  if(merchant&&!allowCustom({cust:ME,fac:factory}))return;
+  const key=fallbackKey(ME,factory,group),previous=customerFallbackSwitches.get(key);
+  const enabled=merchant?readFallback(ME,factory,group).find(row=>row.cp===cp).on:base.on;
+  if(merchant)customerFallbackSwitches.set(key,new Map(previous).set(cp,!enabled));
+  else base.on=!enabled;
+  showUndo(cp+(!enabled?'已启用':'已停用'),()=>{
+    if(!merchant)base.on=enabled;
+    else if(previous)customerFallbackSwitches.set(key,previous);
+    else customerFallbackSwitches.delete(key);
+  });
+  render();
+}
 function restoreFallback(factory,group) {
+  if(S.role!=='shop'||!allowCustom({cust:ME,fac:factory}))return;
   customerFallback.delete(fallbackKey(ME,factory,group));
   UNDO=null; $('#undo').classList.remove('show');
-  render(); toast('已恢复为工厂当前顺序');
+  render(); toast('已恢复本组工厂顺序，快递启停保持原值');
 }
 // 商家原快递管理中的跨境行独立保存，国内恢复顺序只处理 customerFallback。
 const legacyChannelOrders=Object.fromEntries(FACTORIES.map(f=>[f,{sort:1,custom:false}]));
@@ -583,10 +606,10 @@ function legacyChannelEditor(factory=S.fbFac){
 // 共享范围是商家及订单平台。示例商家甲沿用默认开启，乙显式关闭。
 const SUPER_SETTINGS={'示例商家乙':false};
 const SUPER_SHARES=[
-  {customer:ME,platform:'拼多多',carrier:'韵达',sort:1,updated:'2026-11-21',enabled:true,remaining:20},
-  {customer:ME,platform:'拼多多',carrier:'圆通',sort:1,updated:'2026-11-22',enabled:true,remaining:0},
+  {customer:ME,platform:'拼多多',carrier:'韵达',provider:'示例共享方乙',sort:1,updated:'2026-11-21',enabled:true,remaining:20},
+  {customer:ME,platform:'拼多多',carrier:'圆通',provider:'示例共享方甲',sort:1,updated:'2026-11-22',enabled:true,remaining:0},
   {customer:ME,platform:'拼多多',carrier:'顺丰',sort:0,updated:'2026-11-23',enabled:false,remaining:10},
-  {customer:ME,platform:'淘宝',carrier:'韵达',sort:1,updated:'2026-11-21',enabled:true,remaining:12},
+  {customer:ME,platform:'淘宝',carrier:'韵达',provider:'示例共享方乙',sort:1,updated:'2026-11-21',enabled:true,remaining:12},
   {customer:ME,platform:'抖店',carrier:'中通',sort:1,updated:'2026-11-20',enabled:true,deleted:true,remaining:8}
 ];
 const SUPER_PROFILES={
@@ -605,16 +628,22 @@ function matchingSuperShares(order){
     .sort((a,b)=>a.sort-b.sort || b.updated.localeCompare(a.updated));
 }
 function selectSuper(order,opt,add){
-  const skip=(reason)=>{add('no','超级快递：未分配',reason);return ''};
+  const preserve=(reason,status='本次未重新分配')=>{
+    const title=status+(order.sup?'，保留'+order.sup+(order.supProvider?' · '+order.supProvider:''):'，原单无共享');
+    add('no','超级快递：'+title,reason);
+    return {sup:order.sup||'',supProvider:order.supProvider||'',superNote:title,superAssigned:false};
+  };
   if(order.otype==='线上单' && !DOM_PF.includes(order.pf))
-    return skip('此订单超出国内平台同步试算范围。');
-  if(opt.superCase==='off' || SUPER_SETTINGS[order.cust]===false)return skip('商家已关闭超级快递。');
+    return preserve('此订单超出国内平台同步试算范围。');
+  const skipReasons={off:'商家已关闭超级快递。',missing:'旧配置缺少超级快递开关。',invalid:'旧配置无法解析。'};
+  const skipReason=skipReasons[opt.superCase]||(SUPER_SETTINGS[order.cust]===false?'商家已关闭超级快递。':'');
+  if(skipReason)return preserve(skipReason+'本次跳过共享查询。');
   const shares=opt.superCase==='noShare'?[]:matchingSuperShares(order);
-  if(!shares.length)return skip(`${order.cust}在${order.pf}没有已启用且未删除的共享面单。`);
+  if(!shares.length)return preserve(`已查询，${order.cust}在${order.pf}没有已启用且未删除的共享记录。`,'未查到有效共享');
   const first=shares[0];
   const msg=`${order.pf}共有 ${shares.length} 条有效共享，按分配顺序升序、同序按最近更新时间选中${first.carrier}（顺序 ${first.sort}，${first.updated} 更新）。示例余量 ${first.remaining}，分配阶段不校验余量，取号结果另行反馈。`;
   add('fin',`超级快递：${first.carrier}（共享）`,msg);
-  return first.carrier+'（共享）';
+  return {sup:first.carrier+'（共享）',supProvider:first.provider,superNote:first.carrier+'（共享） · '+first.provider+'（尚未取号）',superAssigned:true};
 }
 RULES.forEach(r=>{r.created=r.created||'2026-10-01'});
 
@@ -766,7 +795,7 @@ function estimateBranch(order,cp,options={}){
 }
 function runEngine(o,opt){
   opt=opt||{};const steps=[];const add=(cls,tt,td)=>steps.push({cls,tt,td:td||''});
-  const res={cp:'',branch:'',sup:'',src:'none',rule:'',reason:'',unavailableRules:[]};
+  const res={cp:'',branch:'',sup:o.sup||'',supProvider:o.supProvider||'',superAssigned:false,src:'none',rule:'',reason:'',unavailableRules:[]};
   if(protectedReason(o)){
     (o.hist||[]).forEach(h=>add(h[0],h[1],h[2]));
     add('warn',protectedReason(o),'保留来源和已有结果');
@@ -838,14 +867,14 @@ function runEngine(o,opt){
   if(hit.virtual){
     res.branch='虚拟网点（仅占位）';
     add('warn','虚拟快递不支持预约面单','本厂直接取号会停止。他厂代发需核对目标工厂的映射和真实网点。');
-    res.sup=selectSuper(o,opt,add);
+    Object.assign(res,selectSuper(o,opt,add));
     return {steps,res};
   }
   const estimate=estimateBranch(o,hit.cp,opt);
   res.branch=estimate.branch;res.branchPending=estimate.pending||'';
   if(res.branchPending)add('warn','预计网点待核对',res.branchPending);
   else add('fin',`预计网点：${res.branch}`,estimate.reason);
-  res.sup=selectSuper(o,opt,add);
+  Object.assign(res,selectSuper(o,opt,add));
   return {steps,res};
 }
 function addEvt(o,txt,at){(o.events=o.events||[]).push({t:at||nowStr(),txt})}
@@ -858,15 +887,15 @@ function matchOnEntry(order,options){
   if(order.fac!==MYFAC||EXEC.auto||protectedReason(order)||order.lock)return applyEngine(order,options);
   const time=options.time||nowStr();
   const reason='本厂已关闭订单入库后自动匹配，可手动重新匹配物流';
-  Object.assign(order,{cp:'',src:'none',rule:'',branch:'',sup:'',lock:0,reason,trace:[{cls:'warn',tt:'入库时跳过自动匹配',td:reason}],traceAt:time});
+  Object.assign(order,{cp:'',src:'none',rule:'',branch:'',lock:0,reason,trace:[{cls:'warn',tt:'入库时跳过自动匹配',td:reason}],traceAt:time});
   addEvt(order,'入库时跳过自动匹配：'+reason,time);
   return false;
 }
 function sameSelection(a,b){
-  return ['cp','src','ruleId','ruleVersion','sup','branch','branchPending','reason'].every(key=>(a[key]||'')===(b[key]||''));
+  return ['cp','src','ruleId','ruleVersion','sup','supProvider','superNote','branch','branchPending','reason'].every(key=>(a[key]||'')===(b[key]||''));
 }
 function applyEngine(o,opt){
-  const prior=o.cp||'未匹配';const priorSuper=o.sup||'无';const {steps,res}=runEngine(o,opt);if(res.keep) return false;
+  const prior=o.cp||'未匹配';const {steps,res}=runEngine(o,opt);if(res.keep) return false;
   const at=opt?.time||nowStr();
   if(!opt?.seeded){
     for(const id of res.unavailableRules){
@@ -882,11 +911,12 @@ function applyEngine(o,opt){
     return false;
   }
   o.matchPending='';o.branchPending=res.branchPending||'';o.resourceIssue=res.resourceIssue||null;
-  Object.assign(o,{cp:res.cp,branch:res.branch,sup:res.sup,src:res.src,rule:res.rule,ruleId:res.ruleId,ruleVersion:res.ruleVersion,reason:res.reason,lock:0,op:'',trace:steps,traceAt:at});
+  Object.assign(o,{cp:res.cp,branch:res.branch,src:res.src,rule:res.rule,ruleId:res.ruleId,ruleVersion:res.ruleVersion,reason:res.reason,lock:0,op:'',trace:steps,traceAt:at});
+  if(res.superAssigned){o.sup=res.sup;o.supProvider=res.supProvider}
   if(o.lines){syncUnbookedLines(o);o.lastFirstFactory=false}
   if(o.ruleId)rememberHit(o,at,!opt?.seeded);
   const explanation=res.src==='none'?res.reason:SRC[res.src][0]+(res.rule&&res.src!=='fallback'?'「'+res.rule+'」':'');
-  addEvt(o,`${(opt&&opt.why)||'自动匹配'}：${prior} → ${res.cp||'未匹配'}（${explanation}）${priorSuper!==(res.sup||'无')?'；超级快递 '+priorSuper+' → '+(res.sup||'无'):''}`,at);return true;
+  addEvt(o,`${(opt&&opt.why)||'自动匹配'}：${prior} → ${res.cp||'未匹配'}（${explanation}）${res.superNote?'；共享面单：'+res.superNote:''}`,at);return true;
 }
 function traceHtml(steps){return `<div class="trace">${steps.map(s=>`<div class="ti ${s.cls||'no'}"><div class="tt">${esc(s.tt)}</div>${s.td?`<div class="td">${esc(s.td)}</div>`:''}</div>`).join('')}</div>`}
 function visibleOrders(){
@@ -1318,11 +1348,11 @@ function fallbackView(role){
   const head=role==='factory'
     ?`<div class="bar"><span>当前工厂：<b>${MYFAC}</b></span><span class="small muted">与「电子面单服务」的“分配顺序”是同一份数据，任一处修改都会同步；商家能否自定义在“执行设置”中配置</span></div>`
     :`<div class="bar"><span>工厂：</span><select class="sel" onchange="S.fbFac=this.value;render()">${FACTORIES.map(f=>`<option ${fac===f?'selected':''}>${f}</option>`).join('')}</select>
-    ${allow?`<span class="tag t-g">工厂允许自定义顺序</span><span class="small muted">当前使用：${custom?'<b>你的自定义顺序</b>':'工厂顺序（未修改）'}</span>${custom?`<button class="btn s" onclick="restoreFallback('${fac}','${S.fbPf}')">恢复工厂顺序</button>`:''}`:'<span class="tag t-i">工厂不允许自定义顺序</span><span class="small muted">当前使用：工厂顺序（只读）</span>'}</div>`;
+    ${allow?`<span class="tag t-g">工厂允许自定义顺序</span><span class="small muted">当前使用：${custom?'<b>你的自定义顺序</b>':'工厂顺序（未修改）'}</span><button class="btn s" onclick="restoreFallback('${fac}','${S.fbPf}')">恢复工厂顺序</button>`:'<span class="tag t-i">工厂不允许自定义顺序</span><span class="small muted">当前使用：工厂顺序（只读）</span>'}</div>`;
   const pfSeg=`<div class="seg" aria-label="国内兜底平台">${PF_GROUPS.map(g=>`<span class="${S.fbPf===g?'on':''}" onclick="S.fbPf='${g}';render()">${g}</span>`).join('')}</div><div class="bar"><button class="btn s" onclick="platformFallbackExample()">比对普通平台、禾量和虚拟快递</button></div>`;
-  return head+pfSeg+`<div class="alert a-i">每个平台单独保存顺序。普通订单核对本平台及适用的其他平台行，禾量按获授权的淘宝、拼多多、抖店平台顺序读取。规则未命中时，跳过已禁用、未开通或受地区管控的快递。首次预约时，工厂再按适用的面单平台选择网点。${role==='shop'?` 恢复顺序只影响本组国内快递。 <button class="btn s" onclick="legacyChannelEditor()">原快递管理 · 跨境渠道排序</button> <button class="btn s" onclick="domesticMigrationReview()">核对历史平台映射</button>`:''}</div>
+  return head+pfSeg+`<div class="alert a-i">每个平台单独保存顺序。普通订单核对本平台及适用的其他平台行，禾量按获授权的淘宝、拼多多、抖店平台顺序读取。规则未命中时，跳过已禁用、未开通或受地区管控的快递。首次预约时，工厂再按适用的面单平台选择网点。${role==='shop'?` 恢复时只更新本组国内快递的顺序；商家已关闭的快递继续关闭。 <button class="btn s" onclick="legacyChannelEditor()">原快递管理 · 跨境渠道排序</button> <button class="btn s" onclick="domesticMigrationReview()">核对历史平台映射</button>`:''}</div>
     <table style="max-width:720px"><thead><tr><th style="width:50px">排序</th><th>顺序</th><th>快递公司</th><th>平台</th><th>状态</th></tr></thead><tbody>
-    ${list.map((x,i)=>`<tr draggable="${editable}" data-fb="${i}" data-fac="${fac}" data-pf="${S.fbPf}"><td>${editable?'<span class="handle">⋮⋮</span>':''}</td><td>${i+1}</td><td>${x.cp}${x.virtual?' <span class="tag t-i">平台 99 · 虚拟占位 · 排序 0</span>':''}${(DISABLED[fac]||[]).includes(x.cp)&&role==='shop'?' <span class="tag t-r">你已禁用</span>':''}</td><td class="muted">${S.fbPf}</td><td><span class="sw ${x.on?'on':''} ${editable?'':'ro'}" onclick="${editable?`updateFallback('${fac}','${S.fbPf}',items=>items[${i}].on^=1)`:"toast('工厂不允许商家修改')"}"></span></td></tr>`).join('')}
+    ${list.map((x,i)=>`<tr draggable="${editable}" data-fb="${i}" data-fac="${fac}" data-pf="${S.fbPf}"><td>${editable?'<span class="handle">⋮⋮</span>':''}</td><td>${i+1}</td><td>${x.cp}${x.virtual?' <span class="tag t-i">平台 99 · 虚拟占位 · 排序 0</span>':''}${(DISABLED[fac]||[]).includes(x.cp)&&role==='shop'?' <span class="tag t-r">你已禁用</span>':''}</td><td class="muted">${S.fbPf}</td><td><span class="sw ${x.on?'on':''} ${editable?'':'ro'}" onclick="${editable?`toggleFallback('${fac}','${S.fbPf}','${x.cp}')`:"toast('工厂不允许商家修改')"}"></span></td></tr>`).join('')}
     ${list.length?'':'<tr><td colspan="5"><div class="empty">本平台暂无已配置快递，可在比对中核对适用的其他平台候选</div></td></tr>'}</tbody></table>`;
 }
 function platformFallbackExample(){
@@ -2053,6 +2083,7 @@ function oldGuide(k,sub){
   ${g.pending?.length?`<h4 class="mb8">按账号核对后迁移</h4><table class="mb8"><tbody>${g.pending.map(a=>row(a,'t-o')).join('')}</tbody></table>`:''}
   ${g.off?`<h4 class="mb8">下线</h4><table class="mb8"><tbody>${g.off.map(a=>row(a,'t-r')).join('')}</tbody></table>`:''}
   ${g.keep.length?`<h4 class="mb8">保留在原页面</h4><table><tbody>${g.keep.map(a=>row(a,'t-i')).join('')}</tbody></table>`:''}
+  ${g.tail&&sub!=='Temu本土'?`<p>加拿大字母前缀仍在原入口维护，即使本模式其他已核对的组已迁入。<button class="btn s" onclick="canadaPostalReview('unknown','${sub||'Temu半托'}')">维护原字母邮编组</button></p>`:''}
   ${k==='shopExpress'&&S.role==='shop'?'<div class="bar mt12"><button class="btn s" onclick="legacyChannelEditor()">维护跨境渠道原排序</button><button class="btn s" onclick="domesticMigrationReview()">核对历史平台映射</button></div>':''}
   ${k==='ae'&&S.role==='factory'?`<div class="bar mt12"><button class="btn s" onclick="aeLegacyGroup()">查看买家物流 A 的原规则</button><button class="btn s" onclick="migReport()">查看迁移报告</button></div>${aeChannelControls()}`:''}
   ${k==='sysconf'&&S.role==='factory'?'<p class="mt12"><button class="btn s" onclick="legacySettingsExample()">核对旧页保存冲突</button></p>':''}
@@ -2371,7 +2402,8 @@ function lanmaTailPreview(sample='pending'){
 }
 const postalExamples=[
   ['multi','同一行 · 甲店两仓'],['legacy','旧格式 · 仅 W1'],['dual','双字段 · 页面两仓、旧单仓 W1'],
-  ['foreign','仅绑定乙店 · 与甲店共用仓 ID'],['channel','仅允许 FedEx · 报价渠道均不符'],['overlap','历史交叉 · 首行开头、次行指定']
+  ['foreign','仅绑定乙店 · 与甲店共用仓 ID'],['channel','仅允许 FedEx · 报价渠道均不符'],['overlap','历史交叉 · 首行开头、次行指定'],
+  ['tie','同价 · 仓号 1000 与 999'],['tieReverse','同价 · 调换配置及仓返回顺序'],['tieService','同价 · 调换仓 1000 的服务次序']
 ];
 const postalCutovers={shop:null,factory:null};
 function postalExampleRows(example,choices){
@@ -2382,6 +2414,11 @@ function postalExampleRows(example,choices){
   if(example==='foreign')return [make(['B1'])];
   if(example==='channel')return [{...make(['A1','A2']),services:['FedEx / Home Delivery']}];
   if(example==='overlap')return [make(['A1'],null,{prefix:'021'}),make(['A2'])];
+  if(example.startsWith('tie')){
+    const ids=['1000','999'];
+    if(example==='tieReverse')ids.reverse();
+    return [{zip:{exact:'02108'},old:null,list:ids.map(warehouseId=>({...leaf('A1'),warehouseId})),services:['UPS','USPS'],tie:example}];
+  }
   return [make(['A1','A2'])];
 }
 function previewPostalRows(rows,store,code,virtual,afterSave=false,manualWarehouse='',w2State='priced'){
@@ -2391,21 +2428,28 @@ function previewPostalRows(rows,store,code,virtual,afterSave=false,manualWarehou
   const display=row.list.length?row.list:row.old?[row.old]:[];
   const refs=afterSave||!row.old?display:[row.old];
   // 报价样本按订单店铺取得。两店的 W2 即使同名同码，也分别保留对应的报价。
-  const sampleQuotes=[
+  let sampleQuotes=[
     ['store-A','W1','USPS / Ground Advantage',5],['store-A','W2','USPS / Ground Advantage',3],
     ['store-A','W2','UPS / Ground',2],['store-B','W2','USPS / Ground Advantage',1],
     ['store-C','W1','USPS / Ground Advantage',4],
     ['store-A','W1','UPS / Ground',5],['store-A','W1','UPS / Express',3],['store-A','W1','示例物流 Z / Economy',1]
   ];
+  if(row.tie){
+    const pairs=[['store-A','1000','USPS / Ground Advantage',5,4],['store-A','1000','UPS / Ground',5,3]];
+    if(row.tie==='tieService')pairs.reverse();
+    const other=['store-A','999','UPS / Ground',5,1];
+    sampleQuotes=row.tie==='tieReverse'?[other,...pairs]:[...pairs,other];
+    manualWarehouse=({W1:'1000',W2:'999'})[manualWarehouse]||manualWarehouse;
+  }
   const queried=sampleQuotes.filter(([s,w])=>s===store&&(!manualWarehouse||w===manualWarehouse)&&refs.some(r=>r.warehouseId===w));
   const hasW2=queried.some(([,w])=>w==='W2');
   const incomplete=hasW2&&w2State==='timeout';
-  const quotes=queried.filter(([,w])=>w!=='W2'||w2State==='priced').map(([s,w,service,cost])=>{
+  const quotes=queried.filter(([,w])=>w!=='W2'||w2State==='priced').map(([s,w,service,cost,days])=>{
     const allowedStore=refs.some(r=>r.storeId===s&&r.warehouseId===w);
     const allowed=tailRangeMatches(row.services,service,row.otherBehavior);
     const reason=!allowedStore?'店铺与仓的组合不在本行':!allowed?'渠道不在本行':'可参与预选';
-    return {store:s,warehouse:w,service,cost,reason,eligible:allowedStore&&allowed};
-  }).sort((a,b)=>a.cost-b.cost);
+    return {store:s,warehouse:w,service,cost,days,reason,eligible:allowedStore&&allowed};
+  }).sort((a,b)=>a.cost-b.cost||(a.warehouse<b.warehouse?-1:a.warehouse>b.warehouse?1:0));
   const unknown=tailOtherPending([row]);
   return {index,refs,quotes,hasW2,incomplete,unknown,selected:incomplete||unknown?null:quotes.find(q=>q.eligible)||null};
 }
@@ -2445,11 +2489,11 @@ function tailPostalBoundary(id){
       channel:'已配置的两个仓都可询价；本行只允许 FedEx，其他渠道有报价也不会自动补选。',
       legacy:'旧 W1 转成只含甲店 W1 的列表，原适用范围保留。',
       multi:'同一行内两仓均可参与；仓排列顺序不代表优先级。',
-      rule:'使用本规则已保存的店铺仓和渠道，筛选本例报价。'}[example];
+      rule:'使用本规则已保存的店铺仓和渠道，筛选本例报价。'}[example]||'半托美国同价样本：W1 的仓号是字符串 1000，W2 是 999。两仓都报 USD 5；先按仓号字符串顺序，仓内取平台首个合资格服务。';
     box.innerHTML=`<table class="mt12"><thead><tr><th>行 / 邮编条件</th><th>页面回显的店铺 / 仓</th><th>首次预选读取的店铺 / 仓</th></tr></thead><tbody>${legacyRow}</tbody></table>
       <p>${note}</p><p>命中行：<b>${current.index<0?'未命中':current.index+1}</b>　首次预选：<b id="zipSelected">${esc(target(current))}</b></p>
       ${!rule&&example!=='overlap'?`<p>模拟旧页原样重存后的预选：<b id="zipAfterSave">${esc(target(saved))}</b></p>`:''}
-      ${current.quotes.length?`<table><thead><tr><th>当前店铺仓</th><th>报价服务</th><th>USD</th><th>校验结果</th></tr></thead><tbody>${current.quotes.map(q=>`<tr><td>${esc(q.store+' / '+q.warehouse)}</td><td>${esc(q.service)}</td><td>${q.cost}</td><td>${q.reason}</td></tr>`).join('')}</tbody></table>`:`<p class="muted">${current.index<0?'本次没有可用的邮编行。':'已命中邮编行，当前店铺没有对应仓的样例报价。'}</p>`}
+      ${current.quotes.length?`<table><thead><tr><th>当前店铺仓</th><th>报价服务</th><th>USD</th><th>校验结果</th></tr></thead><tbody>${current.quotes.map(q=>`<tr><td>${esc(q.store+' / '+q.warehouse)}</td><td>${esc(q.service)}${q.days?' · '+q.days+' 天':''}</td><td>${q.cost}</td><td>${q.reason}</td></tr>`).join('')}</tbody></table>`:`<p class="muted">${current.index<0?'本次没有可用的邮编行。':'已命中邮编行，当前店铺没有对应仓的样例报价。'}</p>`}
       <p class="small muted">三位虚拟邮编只参与开头和范围。旧渠道列表预览可把命中项排在前面，列表中的其他报价仍可能可见。</p>`;
     if((current.hasW2||saved.hasW2)&&w2State!=='priced'){
       box.insertAdjacentHTML('beforeend',w2State==='timeout'?'<div class="alert a-w">W2 询价超时，已返回的报价仍可查看。涉及 W2 的配置待报价齐全后预选。</div><label>W2 重查回执 <select class="sel" id="zipRetryState"><option value="priced">返回有效报价</option><option value="empty">明确无可用服务</option><option value="timeout">仍然超时</option></select></label> <button class="btn s" id="zipRetry">仅重查 W2 报价</button>':'<p>W2 已明确无可用服务，可用其余符合的报价预选。</p>');
@@ -2459,7 +2503,7 @@ function tailPostalBoundary(id){
     const applicable=originalScope==='isolated'&&example==='dual';
     const confirmed=applicable?postalCutovers[originalRole]:null;
     if(example==='dual'){
-      if(confirmed)box.insertAdjacentHTML('beforeend',`<div class="alert a-i">已确认 · ${esc(confirmed.actor)} · ${esc(confirmed.at)}。此邮编组按${confirmed.useList?'页面列表':'原实际单仓'}生效；同一笔新单预选 <b id="zipEffective">${esc(target(confirmed.useList?saved:current))}</b>。历史记录保留。</div>`);
+      if(confirmed)box.insertAdjacentHTML('beforeend',`<div class="alert a-i">确认记录 · ${esc(postalConfirmationText(confirmed))}。</div><p>用当前报价重新试算 <b id="zipEffective">${esc(target(confirmed.useList?saved:current))}</b>。</p>`);
       else if(!applicable)box.insertAdjacentHTML('beforeend','<p>本租户共用开关无法隔离，原配置继续生效。</p>');
       else if(!canConfirmMigration())box.insertAdjacentHTML('beforeend','<p>当前员工可核对本包报价。旧邮编范围由本端迁移经办确认。</p>');
       else if(!virtual&&code.slice(0,5)==='02108'&&store==='store-A'&&!saved.incomplete){
@@ -2468,9 +2512,16 @@ function tailPostalBoundary(id){
         decision.onchange=()=>{button.disabled=!decision.value};
         button.onclick=()=>{
           if(!canConfirmMigration()||!decision.value||S.role!==originalRole||tailScopeCase[originalRole]!==originalScope||postalCutovers[originalRole])return;
-          postalCutovers[originalRole]={useList:decision.value==='list',actor:(S.role==='shop'?'商家':'工厂')+'管理员（示例）',at:nowStr()};draw();
+          const useList=decision.value==='list';
+          postalCutovers[originalRole]={useList,actor:(S.role==='shop'?'商家':'工厂')+'管理员（示例）',at:nowStr(),store,code,
+            quotes:saved.quotes.map(({store,warehouse,service,cost,eligible})=>({store,warehouse,service,cost,eligible})),
+            oldRange:current.refs.map(name).join('、'),newRange:(useList?saved:current).refs.map(name).join('、'),listRange:saved.refs.map(name).join('、'),
+            oldResult:target(current),newResult:target(useList?saved:current),listResult:target(saved),quoteState:w2State==='empty'?'W2 明确无可用服务':'W2 返回有效报价',
+            version:'02108 邮编组 v1 → v2'};draw();
         };
-      }else box.insertAdjacentHTML('beforeend','<p>此组暂缓。选择店铺甲的真实邮编 02108 以核对换仓影响。</p>');
+      }else box.insertAdjacentHTML('beforeend',saved.incomplete
+        ?'<p>W2 询价超时，两仓对照未完成。保留原范围，待重查后再确认。</p>'
+        :'<p>此组暂缓。选择店铺甲的真实邮编 02108 以核对换仓影响。</p>');
     }
     const manual=$('#zipManual').value;
     if(manual)$('#zipManualResult').textContent='限定 '+manual+' 后的合资格结果：'+target(previewPostalRows(rows,store,code,virtual,confirmed?.useList,manual,w2State))+'。仅比较该仓的样例报价。';
@@ -2481,6 +2532,11 @@ function tailPostalBoundary(id){
   let lastReal=$('#zipValue').value;
   $('#zipSource').onchange=()=>{const field=$('#zipValue');if($('#zipSource').value==='virtual'){lastReal=field.value;field.value=field.value.slice(0,3)}else field.value=lastReal;draw()};
   draw();
+}
+function postalConfirmationText(p){
+  const quotes=p.quotes.map(q=>q.warehouse+' / '+q.service+' USD '+q.cost+(q.eligible?'':'（范围外）')).join('、');
+  return [p.version,p.store+' / '+p.code,p.actor+' · '+p.at,p.quoteState,'当时报价 '+(quotes||'无有效报价'),'旧范围 '+p.oldRange+'，原预选 '+p.oldResult,
+    '页面范围 '+p.listRange+'，拟用列表预选 '+p.listResult,'确认范围 '+p.newRange+'，确认时预选 '+p.newResult].join('；');
 }
 function readTailPolicy(mode){
   const group=tailGroup(mode);
@@ -2670,6 +2726,7 @@ function tailPolicyEditor(mode){
   };
 }
 let regionMigrationAt = '';
+let regionMigrationName='北京朝阳走韵达';
 const domesticMigrationGroups=[
   {factory:'迁移样本一厂',mapping:'渠道关联平台为拼多多',confirmedAt:''},
   {factory:'迁移样本二厂',mapping:'渠道关联缺失，商家渠道行原平台为拼多多',confirmedAt:''}
@@ -2710,15 +2767,43 @@ function regionMigrationPreview(){
   openModal(`<div class="mh">预览受影响地区规则<span class="x" onclick="closeModal()">×</span></div>
     <div class="mb"><h4>北京市 / 朝阳区 · 国内地区优先配置</h4><table><thead><tr><th>同步入库示例</th><th>旧结果</th><th>启用后新订单</th></tr></thead>
     <tbody><tr><td>收货地址为北京市朝阳区，韵达可用</td><td>漏匹配该地区，走兜底中通</td><td>命中地区规则，选择韵达</td></tr></tbody></table>
-    <p>旧手工单预选可能已命中该地址。已分配物流的存量订单保留原结果。本次仅启用已预览的本租户规则，其他冲突项继续待核对。</p></div>
-    <div class="mf"><button class="btn" onclick="migReport()">返回报告</button>${regionMigrationAt?'':'<button class="btn p" id="enableRegion">确认仅对新订单启用</button>'}</div>`);
-  const confirm = $('#enableRegion');
-  if(confirm) confirm.onclick = () => {
-    if(!canConfirmMigration() || regionMigrationAt || S.role !== 'shop') return;
+    <p>旧手工单预选可能已命中该地址。已存在的订单保留原结果。迁入后，本商家的国内规则将优先匹配这条朝阳区规则。</p>
+    ${regionMigrationAt?`<p>已将「${esc(regionMigrationName)}」迁入商家国内规则。演示操作员（商家）于 ${esc(regionMigrationAt)} 确认。</p>`:`
+      <label>迁入规则名称　<input class="inp" id="regionName" maxlength="30" value="${esc(regionMigrationName)}"></label>
+      <p id="regionCheck" role="status"></p>
+      <label><input type="checkbox" id="regionReviewed"> 已核对迁入名称、适用地区、优先位置及新单结果</label>`}</div>
+    <div class="mf"><button class="btn" onclick="migReport()">返回报告</button>${regionMigrationAt?'':'<button class="btn p" id="enableRegion" disabled>确认仅对新订单启用</button>'}</div>`);
+  if(regionMigrationAt)return;
+  const nameField=$('#regionName'), reviewed=$('#regionReviewed'), confirm=$('#enableRegion');
+  const eligibleGroup=()=>RULES.filter(r=>grpKey(r)==='shop|domestic|normal|');
+  const versionOf=group=>JSON.stringify(group.map(r=>[r.id,r.name,r.st,r.c,r.a]));
+  const previewVersion=versionOf(eligibleGroup());
+  function check(){
+    const name=nameField.value.trim();
+    const group=eligibleGroup();
+    const existing=group.find(r=>r.name===name);
+    let message='';
+    if(!canConfirmMigration()||S.role!=='shop')message='当前账号已无本组迁移确认权限。';
+    else if(!name||name.length>30)message='请填写 1 至 30 字的规则名称。';
+    else if(group.length>=200)message='本组已达 200 条（含停用）。请返回国内规则列表核对并腾出名额，再回来确认。';
+    else if(existing)message='与已有规则「'+existing.name+'」重名（'+(existing.st?'启用':'停用')+'）。请修改迁入名称，已有规则及其记录保留。';
+    else if(versionOf(group)!==previewVersion)message='国内规则或顺序已变，请返回报告，重新核对新单结果。';
+    $('#regionCheck').textContent=message?message+' 本地区组继续按旧配置处理。':'确认后将以「'+name+'」仅处理本组新单。';
+    reviewed.disabled=Boolean(message);
+    if(message)reviewed.checked=false;
+    confirm.disabled=!reviewed.checked;
+    return !message;
+  }
+  nameField.oninput=()=>{reviewed.checked=false;check()};
+  reviewed.onchange=check;
+  check();
+  confirm.onclick = () => {
+    if(regionMigrationAt || !check() || !reviewed.checked) return;
+    regionMigrationName=nameField.value.trim();
     regionMigrationAt = nowStr();
-    const rule = {id:nextId++,o:'shop',sc:'domestic',name:'北京朝阳走韵达',st:1,c:{region:{op:'in',v:['北京市/北京市/朝阳区']}},a:{t:'fixed',cp:'韵达'},ov:0,hit:0,last:'—',src:'国内地区优先配置',created:TODAY,preexistingOrders:ORDERS.map(o=>o.no)};
+    const rule = {id:nextId++,o:'shop',sc:'domestic',name:regionMigrationName,st:1,c:{region:{op:'in',v:['北京市/北京市/朝阳区']}},a:{t:'fixed',cp:'韵达'},ov:0,hit:0,last:'—',src:'国内地区优先配置',created:TODAY,preexistingOrders:ORDERS.map(o=>o.no)};
     RULES.unshift(rule);
-    addLog(rule,'预览后确认启用','原同步入库示例为兜底中通，现按地区选韵达。该次启用仅对新订单生效。');
+    addLog(rule,'预览后确认启用','原配置：北京市朝阳区 → 韵达。迁入「'+rule.name+'」。旧同步兜底中通，新单按地区选韵达，存量订单保持。');
     render(); migReport();
   };
 }
@@ -2734,10 +2819,33 @@ function confirmTailMigration(){
   if(source&&!source.value){toast('请核对各账号的具体仓和渠道，并选择统一采用的候选组');return}
   const chosenGroups=structuredClone(group.accountGroups?.[source?.value]||unrestrictedTailGroups());
   const issue=tailGroupIssue(chosenGroups,'Temu半托',S.role);if(issue){toast(issue);return}
+  const comparison=tailAccountComparison(group,value,chosenGroups);
   group.policyGroups=chosenGroups;
-  tailMigrationChoice[S.role]={policy:value,groupSource:source?.value||"默认",actor:tenant+'管理员（示例）',mode:'Temu半托',at:nowStr()};
+  tailMigrationChoice[S.role]={policy:value,groupSource:source?.value||"默认",comparison,actor:tenant+'管理员（示例）',mode:'Temu半托',at:nowStr()};
   tailModesByTenant[S.role]['Temu半托'].policy=value;
   render();migReport();
+}
+function tailAccountComparison(group,policy,chosenGroups){
+  const result=(groups,p)=>{
+    if(tailOtherPending(groups))return '原码“其他”待核';
+    const offer=accountTailOffer('Temu半托',groups,p);
+    return offer?offer.service+' · USD '+offer.cost+' / '+offer.days+' 天':'无合资格服务';
+  };
+  return ['A','B','C','D'].map(k=>{
+    const previous=group.accounts[k]||'成本最低';
+    const oldGroups=group.accountGroups?.[k]||unrestrictedTailGroups();
+    return {account:(k==='D'?'新增员工 ': '员工 ')+k,previous:previous+(group.accounts[k]?'':'（内置默认）'),oldResult:result(oldGroups,previous),
+      newResult:policy&&chosenGroups?result(chosenGroups,policy):'请选择统一策略及候选组'};
+  });
+}
+function tailComparisonTable(rows,heading){
+  return '<table><thead><tr><th>账号</th><th>原有效策略</th><th>原预选</th><th>'+heading+'</th></tr></thead><tbody>'+rows.map(r=>'<tr>'+[r.account,r.previous,r.oldResult,r.newResult].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+}
+function previewTailUnification(){
+  const group=tailGroup('Temu半托'),policy=$('#migrationChoice').value,source=$('#migrationGroupSource');
+  const groups=source&&!source.value?null:group.accountGroups?.[source?.value]||unrestrictedTailGroups();
+  $('#migrationApproved').checked=false;
+  $('#tailAccountComparison').innerHTML=tailComparisonTable(tailAccountComparison(group,policy,groups),'拟用策略的预选');
 }
 function tailAccountExample(){
   const policy=readTailPolicy('Temu半托'),source=tailPolicySource('Temu半托');
@@ -2755,9 +2863,10 @@ function tailMigrationReport(){
   const sourceGroup=tailGroup('Temu半托');
   const oldScope=k=>sourceGroup.accountGroups?.[k]||unrestrictedTailGroups();
   const varied=['A','B','C','D'].some(k=>JSON.stringify(oldScope(k))!==JSON.stringify(unrestrictedTailGroups()));
-  const groupSelector=varied?'<label>统一采用的候选组 <select id="migrationGroupSource" class="sel"><option value="">请选择</option>'+['A','B','C','D'].map(k=>'<option value="'+k+'">员工 '+k+' · '+esc(oldScope(k).map(tailGroupLabel).join('；'))+'</option>').join('')+'</select></label>':'';
-  const controls=choice?'':`<div class="bar mt12"><select class="sel" id="migrationChoice" aria-label="Temu 半托统一策略"><option value="">选择 Temu 半托统一策略</option><option>成本最低</option><option>时效最快</option></select>
-    ${groupSelector}<label class="ck"><input id="migrationApproved" type="checkbox">客户已核对本租户 Temu 半托全部现有及新增账号，包括无配置账号</label><button class="btn" onclick="confirmTailMigration()">确认切换</button></div>`;
+  const groupSelector=varied?'<label>统一采用的候选组 <select id="migrationGroupSource" class="sel" onchange="previewTailUnification()"><option value="">请选择</option>'+['A','B','C','D'].map(k=>'<option value="'+k+'">员工 '+k+' · '+esc(oldScope(k).map(tailGroupLabel).join('；'))+'</option>').join('')+'</select></label>':'';
+  const controls=choice?(choice.comparison?tailComparisonTable(choice.comparison,'确认时的统一预选'):''):`<div class="bar mt12"><select class="sel" id="migrationChoice" aria-label="Temu 半托统一策略" onchange="previewTailUnification()"><option value="">选择 Temu 半托统一策略</option><option>成本最低</option><option>时效最快</option></select>${groupSelector}</div>
+    <div id="tailAccountComparison" aria-live="polite">${tailComparisonTable(tailAccountComparison(sourceGroup,'',null),'拟用策略的预选')}</div>
+    <div class="bar"><label class="ck"><input id="migrationApproved" type="checkbox">客户已核对本租户 Temu 半托全部现有及新增账号，包括无配置账号</label><button class="btn" onclick="confirmTailMigration()">确认切换</button></div>`;
   const rows=TAIL_MODES.map((m,i)=>{
     const old=tailUsesOld(m),group=tailModesByTenant[S.role][m];
     const origins=['A','B','C','D'].map(k=>(k==='D'?'新增 D':k)+' '+(group.accounts[k]||'未配置（内置成本最低）')+' · '+(group.accountGroups?.[k]||unrestrictedTailGroups()).map(tailGroupLabel).join('；')).join('、');
@@ -3007,7 +3116,7 @@ function migrationReportGroups(){
   if(merchant){
     groups.push(
       {source:'国内地区优先配置',record:'北京市 / 朝阳区 → 韵达，原开关启用',state:regionMigrationAt?'done':'decision',status:regionMigrationAt?'已确认启用':'待预览并确认',
-        detail:regionMigrationAt?`演示操作员（商家）于 ${regionMigrationAt} 确认，仅对新订单生效。`:'本租户旧同步入库漏匹配，同地址手工单预选可能命中。',
+        detail:regionMigrationAt?`演示操作员（商家）于 ${regionMigrationAt} 确认迁入「${regionMigrationName}」，仅对新订单生效。`:'本租户旧同步入库漏匹配，同地址手工单预选可能命中。',
         controls:`<button class="btn s" onclick="regionMigrationPreview()">${regionMigrationAt?'查看已确认范围':'预览受影响规则'}</button>`},
       suzhouReportGroup(),
       {source:'国内地区优先配置',record:'Excel 导入，原为关闭',state:'done',status:'已迁为停用',detail:'保留原停用状态，需要时单独启用。'},
@@ -3016,13 +3125,16 @@ function migrationReportGroups(){
     groups.push({source:'部门 / 材质 / 型号面单',record:'按部门限制某一快递的网点',state:'done',status:'已迁入网点规则',detail:'取号时核对实际使用权限；自动任务逐个检查同快递的合资格网点。'},aeReportGroup());
   }
   const choice=tailMigrationChoice[S.role], postal=postalCutovers[S.role];
+  const converted=Object.keys(legacyTailConversions[S.role]);
   groups.push(
+    {source:'成本／时效 · 旧仓及渠道',record:'顶层仓列表与渠道列表属于同一组。',state:'legacy',status:shared?'整租户暂缓':converted.length?'已核对 '+converted.length+' 个等价样本，差异组仍留旧':'归属或两份范围有差异的组留旧',detail:'甲店 W1 限 UPS，另有更便宜的组外报价。分别核对原样保存、归属不明及双格式。',controls:'<button class="btn s" onclick="legacyTailGroupReview()">核对旧仓及渠道</button>'},
+    {source:'加拿大 · 原字母邮编开头',record:'Temu 半托及两种 Shein 模式，原配置前缀 V。',state:'legacy',status:'按目标部署保留原组读写',detail:'本示例的新数字邮编编辑器无法等价保存字母前缀。可在原入口编辑，按该部署已有行为预选。',controls:'<button class="btn s" onclick="canadaPostalReview()">核对字母邮编原入口</button>'},
     {source:'尾程账号配置',record:shared?'本租户四模式，共用开关无法隔离。':'本租户 Temu 半托，已配置、未配置及新增的员工。',
       state:shared?'legacy':choice?'done':'decision',status:shared?'原配置未核齐':choice?'本组已切换':'统一策略待确认',
       detail:shared?'四模式仍由本租户原账号入口维护。':choice?`${choice.actor} 于 ${choice.at} 确认。切换时统一为${choice.policy}。`:'见下方账号对照。确认前根据各员工原策略预选。'},
-    {source:'Temu 半托美国 · 指定邮编',record:'02108，旧单仓 W1；页面列表 W1、W2。旧首次选 W1，新列表选 W2。',
-      state:shared?'legacy':postal?'done':'decision',status:shared?'整租户暂缓':postal?(postal.useList?'已确认 · 采用两仓列表，选 W2':'已确认 · 沿用原实际单仓 W1'):'双字段差异 · 沿用原实际 W1',
-      detail:shared?'共用开关无法隔离，本组仍读取原实际 W1。':postal?`${postal.actor} · ${postal.at}`:'本行是独立的迁移对照样本。',controls:'<button class="btn s" onclick="tailPostalBoundary()">查看邮编选仓对照</button>'},
+    {source:'Temu 半托美国 · 指定邮编',record:'02108，实际读取旧单仓 W1，页面仓列表为 W1、W2。',
+      state:shared?'legacy':postal?'done':'decision',status:shared?'整租户暂缓':postal?(postal.useList?'已确认 · 采用两仓列表':'已确认 · 沿用原实际单仓'):'双字段差异 · 沿用原实际 W1',
+      detail:shared?'共用开关无法隔离，本组仍读取原实际 W1。':postal?postalConfirmationText(postal):'核对同一包裹在两个范围内的实际预选，再确认适用范围。',controls:'<button class="btn s" onclick="tailPostalBoundary()">查看邮编选仓对照</button>'},
     {source:'自动分配头程渠道规则',record:'UniUni / US-Local（店铺 ∨ 邮编）',state:'done',status:'已拆分',detail:'原规则“店铺或邮编满足其一”拆为 2 条规则。'});
   if(merchant)groups.push({source:'自动分配头程渠道规则',record:'Temu 半托美国渠道 · 商家仅店铺甲，引用工厂仅店铺乙',state:'done',status:'保留商家原值及工厂引用',detail:'按原渠道迁移商家条件与启用状态。',controls:'<button class="btn s" onclick="crossLog(\'head\')">核对切换后的命中</button>'});
   else groups.push({source:'TikTok 美国本土合作物流',record:'预约弹窗内当前店铺批次的排序',state:'done',status:'无存量配置',detail:'关窗后清除，迁移规则数为 0。新建长期规则须由工厂主动保存。',controls:'<button class="btn s" onclick="oldGuide(\'tiktok\')">原弹窗说明</button>'});
@@ -3245,6 +3357,13 @@ function editRule(id,preset){
   if(sc==='tail'&&tailUsesOld(S.tailSub)){toast('本模式沿用原账号配置，请进入原发货台维护。');return}
   if(id&&postalSourceConflict(RULES.find(r=>r.id===id))){
     toast('原单仓和多仓并存且范围不同，页面回显与实际预选可能不同。本组保留旧读写，请先核对两份原值。');return;
+  }
+  if(id&&sc==='tail'){
+    const rule=RULES.find(r=>r.id===id);
+    if(rule?.a.t==='opt'){
+      const unresolved=tailNormalizedGroups(rule).find(g=>g.migrationIssue);
+      if(unresolved){toast(unresolved.migrationIssue);return}
+    }
   }
   if(!id){const g=RULES.filter(r=>r.o===S.role&&r.sc===sc&&(r.kind||'normal')===((sc==='domestic'&&S.role==='factory')?S.fdomKind:'normal')&&(sc!=='tail'||r.sub===S.tailSub));if(g.length>=200){toast('每组最多 200 条规则（含停用），请先清理不用的规则');return}}
   if(id){E=JSON.parse(JSON.stringify(RULES.find(r=>r.id===id)))}
@@ -3573,15 +3692,70 @@ function tailGroupWarehousePool(mode,owner){
   return [...pool,...WAREHOUSES.slice(2).map((wh,i)=>({id:'G'+(i+3),shopId:'shop-A',storeId:'store-A',warehouseId:'W'+(i+3),customer:'示例商家甲',shop:mode+'甲店',wh}))];
 }
 function unrestrictedTailGroups(){return [{all:true,warehouses:[],services:[]}]}
+const legacyTailConversions={shop:{},factory:{}};
+function legacyTailGroupReview(sample='top',method='cost'){
+  const mode='Temu半托',role=S.role,sourceScope=tailScopeCase[role],pool=tailGroupWarehousePool(mode,role);
+  const [w1,w2]=pool.map(postalWarehouseRef);
+  const top={warehouseList:[w1],channelList:['UPS']};
+  const data=sample==='unknown'?{...top,warehouseList:[{warehouseId:'W1'}]}:
+    sample==='top'?top:{...top,warehouseChannels:[{warehouseList:[sample==='same'?w1:w2],channelList:['UPS']}]};
+  const key=sample+'-'+method,record=sourceScope==='isolated'?legacyTailConversions[role][key]:null;
+  const original=tailNormalizedGroups({o:role,sub:mode,a:data});
+  const groups=record?tailNormalizedGroups({o:role,sub:mode,a:record}):original;
+  const issue=tailGroupIssue(groups,mode,role);
+  const offers=[[pool[0],'UPS / Ground',5,3],[pool[0],'USPS / Ground Advantage',1,1],[pool[1],'UPS / Ground',3,1]];
+  const allowed=offers.filter(([w,s])=>tailEligible(groups,w,s)).sort((a,b)=>(method==='time'?a[3]-b[3]:0)||a[2]-b[2]);
+  const best=allowed[0],options=(items,value)=>items.map(([k,label])=>'<option value="'+k+'" '+(k===value?'selected':'')+'>'+label+'</option>').join('');
+  openModal('<div class="mh">成本／时效 · 原仓和渠道对照<span class="x" onclick="closeModal()">×</span></div><div class="mb"><div class="bar"><label>原数据 <select id="legacyTailShape" class="sel">'+options([['top','仅顶层仓及渠道'],['same','顶层与分组范围相同'],['conflict','顶层与分组范围不同'],['unknown','旧仓缺店铺归属']],sample)+'</select></label><label>原策略 <select id="legacyTailMethod" class="sel">'+options([['cost','成本最低'],['time','时效最快']],method)+'</select></label></div>'+
+    '<p>原值：'+(sample==='unknown'?'仓号 W1、渠道码 UPS，客户与店铺归属待核。':'甲店 W1、渠道码 UPS。'+(sample==='conflict'?'另一格式列出 W2、UPS。':sample==='same'?'另一格式也只列出甲店 W1、UPS。':'同一顶层保存的仓与渠道组成一组。'))+'</p>'+
+    (issue?'<div class="alert a-w">'+esc(issue)+' 此组继续使用原入口。</div>':'<p>重开显示 '+groups.length+' 组：'+esc(groups.map(tailGroupLabel).join('；'))+'</p><table><thead><tr><th>仓</th><th>渠道</th><th>USD / 天</th><th>本组范围</th></tr></thead><tbody>'+offers.map(([w,s,c,d])=>'<tr><td>'+w.warehouseId+'</td><td>'+s+'</td><td>'+c+' / '+d+'</td><td>'+(tailEligible(groups,w,s)?'符合':'组外')+'</td></tr>').join('')+'</tbody></table><p id="legacyTailSelected">本包预选 '+esc(best?best[0].warehouseId+' · '+best[1]+' · USD '+best[2]:'无合格项')+'</p>')+
+    '<p id="legacyTailStatus">'+(record?'本次已按一组保存并重新读取。':sourceScope==='shared'?'本租户暂留旧入口。':'当前读取原配置。')+'</p></div><div class="mf"><button class="btn" onclick="migReport()">返回迁移报告</button>'+
+    (!issue&&canConfirmMigration()&&sourceScope==='isolated'?'<button id="legacyTailSave" class="btn p">按原范围保存并重开</button>':'')+'</div>','xl');
+  const redraw=()=>legacyTailGroupReview($('#legacyTailShape').value,$('#legacyTailMethod').value);
+  $('#legacyTailShape').onchange=redraw;$('#legacyTailMethod').onchange=redraw;
+  if($('#legacyTailSave'))$('#legacyTailSave').onclick=()=>{
+    if(role!==S.role||!canConfirmMigration()||tailScopeCase[role]!==sourceScope||issue)return;
+    legacyTailConversions[role][key]={tailGroups:structuredClone(groups),m:method};
+    redraw();
+  };
+}
+const canadaOldPrefixes=new Map();
+function canadaPostalReview(deployment='unknown',mode='Temu半托'){
+  const role=S.role,key=[role,tailScopeCase[role],deployment,mode].join('|');
+  const prefix=canadaOldPrefixes.get(key)||'V';
+  openModal('<div class="mh">加拿大 · 原字母邮编配置<span class="x" onclick="closeModal()">×</span></div><div class="mb"><label>模式 <select id="caMode" class="sel">'+['Temu半托','Shein半托','Shein自运营'].map(m=>'<option '+(m===mode?'selected':'')+'>'+m+'</option>').join('')+'</select></label> <label>目标部署证据 <select id="caDeployment" class="sel"><option value="unknown">未取得样本</option><option value="master">已核对原行为 · 字母不命中（master 样本）</option><option value="beta">已核对原行为 · 单字母开头可命中（beta 样本）</option></select></label>'+
+    '<p>本例为具有原发货台编辑权限的员工。此组继续使用原入口，当前新编辑器只覆盖美国数字格式。两个已知版本供对照，实际部署须用原样本核实。</p><label>原发货台 · 邮编开头 <input class="ipt" id="caPrefix" maxlength="1" style="width:55px"></label> <button class="btn" id="caSave">保存在原入口</button>'+
+    '<p><label>样例真实邮编 <input class="ipt" id="caZip" value="V6B 1A1" style="width:105px"></label></p><p id="caResult" aria-live="polite"></p></div><div class="mf"><button class="btn" onclick="migReport()">返回迁移报告</button></div>');
+  $('#caDeployment').value=deployment;$('#caPrefix').value=prefix;
+  const draw=()=>{
+    const matched=deployment==='beta'&&$('#caZip').value.trim().toUpperCase().startsWith(prefix);
+    $('#caResult').textContent='原入口已存前缀 '+prefix+'。'+(deployment==='unknown'?'目标部署结果待核。':matched?'本组命中，预选已绑定的 W1 / UPS。':'本组未命中。')+' 迁移新增预约及标发各 0 次。';
+  };
+  $('#caDeployment').onchange=$('#caMode').onchange=()=>canadaPostalReview($('#caDeployment').value,$('#caMode').value);
+  $('#caZip').oninput=draw;draw();
+  $('#caSave').onclick=()=>{
+    if(role!==S.role)return;
+    const value=$('#caPrefix').value.trim().toUpperCase();
+    if(!/^[A-Z]$/.test(value)){toast('请输入原配置的一位字母开头');return}
+    canadaOldPrefixes.set(key,value);canadaPostalReview(deployment,mode);
+  };
+}
 function tailNormalizedGroups(rule){
   const {a}=rule,pool=tailGroupWarehousePool(rule.sub,rule.o);
-  if(!a.tailGroups&&a.allAvailable)return unrestrictedTailGroups();
-  const oldGroups=a.tailGroups||a.warehouseChannels||((a.list||[]).map(wh=>({wh,services:[]})));
-  return oldGroups.map(g=>{
+  const hasTop=Object.hasOwn(a,'warehouseList')||Object.hasOwn(a,'channelList');
+  const grouped=a.tailGroups||a.warehouseChannels;
+  if(!grouped&&!hasTop&&a.allAvailable)return unrestrictedTailGroups();
+  const oldGroups=grouped||(hasTop?[a]:(a.list||[]).map(wh=>({wh,services:[]})));
+  const hold=message=>({all:false,warehouses:[],services:[],migrationIssue:message});
+  function normalize(g){
     if(Array.isArray(g.warehouses))return structuredClone(g);
-    if(Array.isArray(g.warehouseList)||Array.isArray(g.channelList)){
+    if(Object.hasOwn(g,'warehouseList')||Object.hasOwn(g,'channelList')){
+      if((g.warehouseList!=null&&(!Array.isArray(g.warehouseList)||g.warehouseList.some(w=>!w||typeof w!=='object')))||
+         (g.channelList!=null&&(!Array.isArray(g.channelList)||g.channelList.some(s=>typeof s!=='string')))){
+        return hold('原仓或渠道格式无法还原，保留原配置并核对。');
+      }
       const warehouses=structuredClone(g.warehouseList||[]);
-      return {all:!warehouses.length,warehouses,services:[...(g.channelList||[])]};
+      return {all:!warehouses.length,warehouses,services:[...(g.channelList||[])],...(g.otherBehavior?{otherBehavior:g.otherBehavior}:{})};
     }
     const normalized={all:g.wh==='*',warehouses:[],services:[...(g.services||[])]};
     if(!g.wh||normalized.all)return normalized;
@@ -3591,7 +3765,14 @@ function tailNormalizedGroups(rule){
     if(matches.length===1)normalized.warehouses=[postalWarehouseRef(matches[0])];
     else normalized.legacyWh=g.wh;
     return normalized;
-  });
+  }
+  const groups=oldGroups.map(normalize);
+  if(grouped&&hasTop){
+    const top=normalize({warehouseList:a.warehouseList||[],channelList:a.channelList||[],otherBehavior:a.otherBehavior});
+    const keys=g=>JSON.stringify([g.all,g.warehouses.map(w=>[w.shopId,w.storeId,w.warehouseId]),g.services,g.otherBehavior||'']);
+    if(top.migrationIssue||groups.length!==1||keys(top)!==keys(groups[0]))return [hold('旧顶层与分组仓渠并存，无法证明两者范围等价。保留原配置与原入口，先核对实际读取。')];
+  }
+  return groups;
 }
 function effectiveTailGroups(mode){
   const group=tailGroup(mode);
@@ -3670,10 +3851,10 @@ function tailGroupQuotePreview(mode,id){
   $('#groupRetry').onclick=()=>{if(outcome!=='timeout'||!temu)return;outcome=$('#groupRetryReply').value;retries++;renderResult();};
   renderResult();
 }
-function accountTailOffer(mode){
-  const groups=effectiveTailGroups(mode),leaf=tailGroupWarehousePool(mode,S.role).find(w=>w.id==='A1');
+function accountTailOffer(mode,groups=effectiveTailGroups(mode),policy=readTailPolicy(mode)){
+  const leaf=tailGroupWarehousePool(mode,S.role).find(w=>w.id==='A1');
   const offers=[{service:'USPS',label:'USPS / Ground Advantage',cost:3,days:3},{service:'UPS',label:'UPS / Ground',cost:5,days:1}];
-  return offers.filter(s=>tailEligible(groups,leaf,s.label)).sort((a,b)=>compareTailQuotes(mode,a,b))[0];
+  return offers.filter(s=>tailEligible(groups,leaf,s.label)).sort((a,b)=>(policy==='时效最快'?a.days-b.days:0)||a.cost-b.cost)[0];
 }
 function tailGroupLabel(g){
   const pool=tailGroupWarehousePool('','factory');
@@ -3689,6 +3870,7 @@ function tailGroupIssue(groups,mode,owner,requireVerifiedOther=true){
   if(!groups.length)return '请添加候选组并选择仓或全部可用仓';
   const pool=tailGroupWarehousePool(mode,owner);
   for(const [i,g] of groups.entries()){
+    if(g.migrationIssue)return g.migrationIssue;
     if(g.legacyWh)return `组 ${i+1} 的原仓「${g.legacyWh}」归属待核，请核对后选择。`;
     if(!g.all&&!g.warehouses.length)return `请为组 ${i+1} 勾选具体店铺仓或选择全部可用仓。`;
     if(g.warehouses.some(ref=>!pool.some(w=>samePostalWarehouse(w,ref))))return `组 ${i+1} 含失效仓，请核对其归属。`;
@@ -3925,7 +4107,10 @@ function saveRule(){
       E.a.ch=E.a.postalServices?.join('、')||'';
       if(!E.c.zip){delete E.a.postalWarehouses;delete E.a.legacyPostalWarehouse}
     }
-    if(E.a.t==='opt'){E.a.list=E.a.tailGroups.map(tailGroupLabel);delete E.a.allAvailable}
+    if(E.a.t==='opt'){
+      E.a.list=E.a.tailGroups.map(tailGroupLabel);
+      delete E.a.allAvailable;delete E.a.warehouseChannels;delete E.a.warehouseList;delete E.a.channelList;
+    }
   } else if(E.a.t==='opt'&&!E.a.list.length){toast('请至少添加一个候选');return}
   if(headBound()&&(!E.c.factory||E.c.factory.v.length!==1)){toast('头程商家规则必须选择 1 个适用工厂');return}
   const validateHead=()=>{
@@ -4171,7 +4356,7 @@ function trial(fromEdit,no){
   <label class="ck"><input type="checkbox" id="tunlock">按解除锁定试算</label><button class="btn p" onclick="runTrial(${fromEdit?1:0})">试算</button></div>
   <div class="alert a-i">只模拟、显示本次试算的判定与来源，订单保留原值。</div>`}
   ${fromEdit?'<div class="alert a-b">正在编辑的规则（未保存）按它当前的位置参与试算</div>':''}
-  <div class="bar"><label>超级快递试算条件 <select class="sel" id="trialSuper" onchange="runTrial(${fromEdit?1:0})"><option value="">使用当前商家开关及共享面单</option><option value="noShare">模拟本商家在该平台无有效共享</option><option value="off">模拟商家显式关闭超级快递</option></select></label></div>
+  <div class="bar"><label>超级快递试算条件 <select class="sel" id="trialSuper" onchange="runTrial(${fromEdit?1:0})"><option value="">使用当前商家开关及共享面单</option><option value="noShare">模拟本商家在该平台无有效共享</option><option value="off">模拟商家显式关闭超级快递</option><option value="missing">模拟旧配置缺少超级快递开关</option><option value="invalid">模拟旧配置解析失败</option></select></label></div>
   ${S.role==='factory'?`<div class="bar"><label>试算取号账号所属部门 <select class="sel" id="trialDept" onchange="runTrial(${fromEdit?1:0})"><option value="">无明确部门权限</option>${DEPTS.map(d=>`<option>${d}</option>`).join('')}</select></label></div>`:''}
 
   <div id="tres"></div></div><div class="mf">${back}<button class="btn" onclick="${fromEdit?'drawEdit()':'closeModal()'}">${fromEdit?'关闭':'关闭'}</button></div>`);
@@ -4202,7 +4387,7 @@ function runTrial(fromEdit){
   else if(res.cp){const diff=res.cp!==o.cp;
     const source=res.rule&&res.src!=='fallback'?'命中「'+esc(res.rule)+'」':esc(res.reason||SRC[res.src][0]);
     r=`<div class="res"><b>普通快递：${esc(res.cp)}</b><div class="small mt8">${source}${res.unusedBackups?.length?'；备选'+res.unusedBackups.map(esc).join('、')+'未使用':''}</div>
-      <div class="small mt8">共享面单：${esc(res.sup||'未分配')}${res.branch||res.branchPending?' · 预计网点：'+esc(res.branchPending||res.branch):''}</div>
+      <div class="small mt8">共享面单：${esc(res.superNote||res.sup||'原单无共享')}${res.branch||res.branchPending?' · 预计网点：'+esc(res.branchPending||res.branch):''}</div>
       ${diff&&S.tmode!=='mock'?`<div class="small mt8">订单当前物流：${esc(o.cp||'未匹配')}。本次试算保留原值。</div>`:''}</div>`}
   else r=`<div class="res bad"><b>结果：未匹配物流</b><div class="small mt8">${esc(res.reason)}</div></div>`;
   const oldRegion=o.otype==='线上单' && DOM_PF.includes(o.pf) && o.oldRegion?.prov===o.prov && !res.keep;
@@ -4532,7 +4717,7 @@ function orderResultPanel(o){
   }else if(o.lock)explanation=SRC[o.src][0]+'选择已锁定';
   if(o.src==='fallback'&&o.lastFirstFactory)explanation=o.reason;
   const more=Object.entries(actions).filter(([key,html])=>html&&key!==primary).map(([,html])=>html).join('');
-  return `<section class="order-decision ${!o.cp||o.matchPending?'needs-action':''}" aria-label="本单物流结果"><h3>${esc(title)}</h3><p>${esc(explanation)}</p>${o.sup?`<p>共享面单 · ${esc(o.sup)}</p>`:''}${next?`<p class="small muted">${esc(next)}</p>`:''}${actions[primary]||''}</section>
+  return `<section class="order-decision ${!o.cp||o.matchPending?'needs-action':''}" aria-label="本单物流结果"><h3>${esc(title)}</h3><p>${esc(explanation)}</p>${o.sup?`<p>共享面单 · ${esc(o.sup)}${o.supProvider?' · '+esc(o.supProvider):''}</p>`:''}${next?`<p class="small muted">${esc(next)}</p>`:''}${actions[primary]||''}</section>
     <details class="order-fold"><summary>其他订单操作</summary><div class="bar">${more}</div></details>`;
 }
 function detail(no){
@@ -4721,12 +4906,157 @@ let UNDO=null, undoView='';
 function sortView(){return [S.role,S.page,S.role==='shop'?S.tab:S.ftab,S.fdomKind,S.tailSub,S.fbFac].join('|')}
 function showUndo(txt,fn){UNDO=fn;undoView=sortView();$('#undoTxt').textContent=txt;$('#undo').classList.add('show');clearTimeout(showUndo._t);showUndo._t=setTimeout(()=>{$('#undo').classList.remove('show');UNDO=null},8000)}
 function doUndo(){if(UNDO){const notice=UNDO();UNDO=null;render();toast(notice||'已撤销')}$('#undo').classList.remove('show')}
+/* 旧入口回归使用独立的订单和请求副本，便于对照来源与下游入参。 */
+const legacyCases={
+  excel:'Excel 新增订单', manual:'手工单与批量建单', switches:'工厂面单和超级快递开关',
+  sender:'普通面单发件资料', open:'开放接口建单的原物流', cross:'尾程预选交给下单'
+};
+function legacySelect(id,label,choices,value){
+  return `<label>${esc(label)} <select class="sel" id="${id}">${choices.map(([key,text])=>`<option value="${esc(key)}" ${key===value?'selected':''}>${esc(text)}</option>`).join('')}</select></label>`;
+}
+function legacyCheck(id,label,on){
+  return `<label><input type="checkbox" id="${id}" ${on?'checked':''}> ${esc(label)}</label>`;
+}
+function openLegacyRegression(kind='excel'){
+  $('#notePanel').classList.remove('show');
+  openModal(`<div class="mh">旧入口回归样例<span class="x" onclick="closeModal()">×</span></div><div class="mb">
+    <p>${legacySelect('legacyCase','核对入口',Object.entries(legacyCases),kind)}</p><p class="small">独立样例。提交仅记录本窗口的模拟结果，切换入口将重置本组样本。</p>
+    <section id="legacyForm"></section><div id="legacyOutput" class="alert a-i" role="status" aria-live="polite"></div></div>
+    <div class="mf"><button class="btn" onclick="closeModal()">关闭</button></div>`,'xl');
+  $('#legacyCase').onchange=e=>openLegacyRegression(e.target.value);
+  ({excel:legacyExcel,manual:legacyManual,switches:legacySwitches,sender:legacySender,open:legacyOpenOrder,cross:legacyPlacement})[kind]();
+}
+function legacyOutput(text){$('#legacyOutput').innerText=text}
+function legacyFixtureFallback(){
+  const branchCarriers=['中通','顺丰','韵达'].map((cp,index)=>({cp,on:true,sort:index+1}));
+  return platformCandidates('拼多多',()=>branchCarriers)[0].cp;
+}
+function legacyExcel(){
+  // 固定测试资源，其他原型页面编辑的排序、地区规则不影响本反例。
+  const carriers=['中通','顺丰'];
+  const choices=[['','留空'],['顺丰','顺丰'],['中通','中通'],['未知名称','无法识别的名称']];
+  const store=new Map([['已有单',{cp:'韵达'}]]);
+  $('#legacyForm').innerHTML=`<p>商家订单列表 › 导入订单。样本为广东订单，地区规则选顺丰，本商家、工厂、平台的可用兜底首项为中通。</p>
+    <p>${legacySelect('legFallbackScope','本单的可用兜底',[['zto','中通在首位'],['none','没有可用快递']],'zto')}</p>
+    <table><thead><tr><th>Excel 行</th><th>订单号</th><th>快递名</th></tr></thead><tbody>
+    ${[0,1].map(i=>`<tr><td>${i+1}</td><td>${legacySelect('legId'+i,'',[['A','新单 A'],['B','新单 B'],['已有单','已有单']], 'A')}</td><td>${legacySelect('legCp'+i,'',choices,i?'顺丰':'')}</td></tr>`).join('')}
+    </tbody></table><p><button class="btn" id="legacyPreview">预览主子单</button> <button class="btn p" id="legacySave">模拟导入</button></p>`;
+  function run(save){
+    const groups=new Map();
+    for(let i=0;i<2;i++){
+      const id=$('#legId'+i).value;
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id).push({index:i+1,raw:$('#legCp'+i).value});
+    }
+    const result=[];
+    for(const [id,rows] of groups){
+      if(store.has(id)){result.push(`${id} · 订单号相同，保留原快递 ${store.get(id).cp||'空'}`);continue}
+      const name=rows[0].raw;
+      const fallback=$('#legFallbackScope').value==='zto'?legacyFixtureFallback():'';
+      const cp=name===''?fallback:(carriers.includes(name)?name:'');
+      let source=cp?'导入，已锁定':'名称未识别，未匹配，无导入锁';
+      if(name==='')source=cp?'兜底顺序，无导入锁':'兜底无可用快递，未匹配，无导入锁';
+      result.push(`${id} · 读取第 ${rows[0].index} 行 · 主单 ${cp||'空'} · ${rows.map(r=>'子单（第 '+r.index+' 行）'+(cp||'空')).join(' / ')} · ${source}`);
+      if(save)store.set(id,{cp});
+    }
+    legacyOutput((save?'模拟导入结果':'预览结果')+'\n'+result.join('\n'));
+  }
+  $('#legacyPreview').onclick=()=>run(false);$('#legacySave').onclick=()=>run(true);
+  $('#legacyForm').onchange=()=>run(false);run(false);
+}
+function legacyManual(){
+  const regionRule={'广东省':'顺丰'};
+  $('#legacyForm').innerHTML=`<p>样本中可用兜底首项是中通。分别从两个旧建单入口选择相同地址，再改选快递并提交。</p>
+    <p>${legacySelect('legManualRoute','建单入口',[['single','手工单'],['batch','批量单']],'single')} ${legacySelect('legAddress','地区',[['广东省','广东省（地区命中）'],['福建省','福建省（无地区规则）']],'广东省')}</p>
+    <p>${legacySelect('legManualChoice','本次操作',[['suggested','保留页面预选'],['韵达','手选韵达'],['blank','清空提交值']],'suggested')} <button class="btn p" id="legManualSubmit">模拟提交</button></p>`;
+  function run(submit){
+    const region=$('#legAddress').value,suggest=regionRule[region]||legacyFixtureFallback(),choice=$('#legManualChoice').value;
+    const sent=choice==='suggested'?suggest:choice==='blank'?'':choice;
+    const orders=$('#legManualRoute').value==='batch'?['批量单 A','批量单 B']:['手工单 A'];
+    const accepted=sent||legacyFixtureFallback();
+    const preview=`地址预选 ${suggest}（${regionRule[region]?'地区命中':'兜底顺序'}）· 表单提交值 ${sent||'空'}`;
+    legacyOutput(orders.map(id=>id+' · '+preview+(submit?` · 主单 ${accepted}，子单 ${accepted}（${sent?choice==='suggested'?'沿用预选':'人工改选':'按工厂、平台兜底'}）`:'')).join('\n'));
+  }
+  $('#legManualSubmit').onclick=()=>run(true);$('#legacyForm').onchange=()=>run(false);run(false);
+}
+function legacySwitches(){
+  const saved={factoryExpress:true,superExpress:true};
+  $('#legacyForm').innerHTML=`<p>样例账号具备套餐和角色权限，店铺有可用共享圆通，入库走兜底分支。</p>
+    <p>${legacyCheck('legFactory','显示打印工厂面单',true)}　${legacyCheck('legSuper','开启超级快递',true)}　<button class="btn p" id="legFlagsSave">模拟保存设置</button> <button class="btn" id="legFlagsReload">重开已保存设置</button></p>`;
+  function show(notice){
+    legacyOutput(notice+'\n已保存 · 打印工厂面单按钮'+(saved.factoryExpress?'可见':'隐藏')+' · 下一笔符合条件的新单'+(saved.superExpress?'分配共享圆通':'跳过共享分配'));
+  }
+  $('#legFlagsSave').onclick=()=>{
+    const factory=$('#legFactory').checked,superOn=$('#legSuper').checked;
+    if(!factory&&!superOn){show('至少保留一项，保存已拦截');return}
+    saved.factoryExpress=factory;saved.superExpress=superOn;show('设置已保存');
+  };
+  $('#legFlagsReload').onclick=()=>{
+    $('#legFactory').checked=saved.factoryExpress;
+    $('#legSuper').checked=saved.superExpress;
+    show('已重开保存的两项设置');
+  };
+  $('#legacyForm').onchange=()=>show('表单待保存');show('初始设置');
+}
+function legacySender(){
+  const branch={name:'网点发件人',mobile:'网点电话',address:'网点地址'};
+  const shop={name:'商家发件人',mobile:'商家电话',address:'商家地址'};
+  const original={name:'原发件人',mobile:'原电话',address:'原地址'};
+  const labels={name:'发件人',mobile:'电话',address:'地址'};
+  let count=0;
+  $('#legacyForm').innerHTML=`<p>商家与网点各有一套资料。网点允许覆盖哪个字段，本次新预约才可采用该字段的商家值。</p>
+    <p>${legacyCheck('legSenderEnabled','商家启用自定义发件资料',true)}</p>
+    <p>网点允许商家覆盖　${Object.entries(labels).map(([key,label])=>legacyCheck('legSender'+key,label,key==='name')).join('　')}</p>
+    <p><button class="btn" id="legViewW">查看原单 W 的资料</button> <button class="btn p" id="legNewW">模拟普通面单取号请求</button></p>`;
+  function show(action){
+    const filled={};
+    for(const key of Object.keys(labels))filled[key]=$('#legSenderEnabled').checked&&$('#legSender'+key).checked?shop[key]:branch[key];
+    if(action==='send')count++;
+    const view=action==='original'?original:filled;
+    legacyOutput((action==='original'?'原运单 W 的已存资料':action==='send'?'本次模拟取号请求':'模拟请求预览')+' · '+Object.values(view).join(' / ')+'\n累计模拟取号 '+count+' 次');
+  }
+  $('#legViewW').onclick=()=>show('original');$('#legNewW').onclick=()=>show('send');$('#legacyForm').onchange=()=>show('preview');show('preview');
+}
+function legacyOpenOrder(){
+  $('#legacyForm').innerHTML=`<p>查看既有开放接口建单留下的订单。两个样本均带手工单标志，均未保留员工手选证据。</p>
+    <p>${legacySelect('legApiInput','存量订单',[['withW','带原运单和渠道'],['onlyCp','仅有快递编码']],'withW')} <button class="btn" id="legApiCheck">核对重新匹配资格</button></p>`;
+  function show(){
+    const hasWaybill=$('#legApiInput').value==='withW';
+    const order={cp:'中通',waybill:hasWaybill?'W':'',channel:hasWaybill?'原渠道 C':'',src:hasWaybill?'':'legacy'};
+    legacyOutput(`原快递 ${order.cp} · 运单 ${order.waybill||'无'} · 渠道 ${order.channel||'无'}\n${protectedReason(order)} · ${order.waybill?'原运单和渠道保持':'历史来源待核，不加手动锁'} · 修改 0 笔`);
+  }
+  $('#legApiCheck').onclick=show;$('#legacyForm').onchange=show;show();
+}
+function legacyPlacement(){
+  const delayHours={shop:6,factory:12};
+  const quotes=new Map();
+  const submitted=new Set();
+  let seq=0,submits=0;
+  $('#legacyForm').innerHTML=`<p>每个模式和经办租户各有独立的测试包裹。样例中经办商家的稍后发货时长为 6 小时，工厂为 12 小时。</p>
+    <p>${legacySelect('legCrossMode','模式',[['y2','Temu 半托美国 Y2'],['half','Shein 半托'],['self','Shein 自运营']],'y2')} ${legacySelect('legActor','经办租户',[['shop','商家'],['factory','工厂']],'shop')}</p>
+    <p>示例服务 S　<button class="btn" id="legQuote">模拟本次询价</button> <button class="btn" id="legStaleQuote">使本次报价失效</button> <button class="btn p" id="legBuy">模拟确认下单</button></p>`;
+  function show(action){
+    const mode=$('#legCrossMode').value,tenant=$('#legActor').value,key=mode+'/'+tenant;
+    $('#legQuote').hidden=$('#legStaleQuote').hidden=mode==='y2';
+    if(action==='quote')quotes.set(key,{service:'S',id:'报价-'+(++seq)});
+    if(action==='stale')quotes.delete(key);
+    const quoted=quotes.get(key);
+    let message;
+    if(mode==='y2')message=`服务 S · 稍后发货（shipLater=true）· 读取${tenant==='shop'?'商家':'工厂'}配置 ${delayHours[tenant]} 小时`;
+    else message=quoted?`服务 ${quoted.service} · 本次报价 preRequestId=${quoted.id}`:'当前模式和经办租户尚无报价，请先询价';
+    if(submitted.has(key))message='本包裹已模拟提交，保留原结果';
+    else if(action==='send'&&(mode==='y2'||quoted)){submitted.add(key);submits++;message='模拟下单入参 · '+message}
+    legacyOutput(message+'\n累计模拟下单 '+submits+' 次');
+  }
+  $('#legQuote').onclick=()=>show('quote');$('#legStaleQuote').onclick=()=>show('stale');$('#legBuy').onclick=()=>show('send');$('#legacyForm').onchange=()=>show('preview');show('preview');
+}
+
 /* ============ 原型说明 ============ */
 const accountMigrationSample=new URLSearchParams(location.search).get('sample')==='account-migration';
 if(!accountMigrationSample){
   tailMigrationChoice.shop={mode:'Temu半托',policy:'成本最低',groupSource:'全部可用仓和服务',actor:'示例商家管理员',at:'2026-11-25 14:00'};
 }
-const NOTES=`<h4>原型说明 · v2.17</h4><p>默认商家样例已统一 Temu 半托配置，从「跨境尾程」直接新建美国 Y2 规则。右下可切换商家和工厂。示例只在当前窗口运行。</p>
+const NOTES=`<h4>原型说明 · v2.18</h4><p>默认商家样例已统一 Temu 半托配置，从「跨境尾程」可新建美国 Y2 规则。右下可切换商家和工厂。示例数据只在当前窗口生效。</p>
   <p>${accountMigrationSample?'当前为旧账号待核样例。<a href="?" target="_blank" rel="noopener">另开日常规则样例</a>':'要核对员工 A、B 的原策略或演练切换，可<a href="?sample=account-migration" target="_blank" rel="noopener">另开旧账号待核样例</a>。'}</p>
   <h4>迁移和订单验收入口</h4><ul>
   <li>商家端「我的订单」可以分别查看待推送、工厂待审和生产中订单的换厂资格。规则改名后，点命中数可找到原订单，在详情查看命中时的名称和版本。</li>
@@ -4741,7 +5071,7 @@ function toggleNote(){
   const p=$('#notePanel');
   p.classList.toggle('show');
   if(!p.classList.contains('show'))return;
-  p.innerHTML=NOTES+`<label>迁移身份演示 <select class="sel" id="demoMigrationReminder"><option value="daily">日常员工</option><option value="review">本端迁移经办</option></select></label>`;
+  p.innerHTML=NOTES+`<p><button class="btn s" onclick="openLegacyRegression()">旧入口回归样例</button> Excel 导入、两个建单入口、面单设置及下单交接。</p><label>迁移身份演示 <select class="sel" id="demoMigrationReminder"><option value="daily">日常员工</option><option value="review">本端迁移经办</option></select></label>`;
   const select=$('#demoMigrationReminder');
   select.value=canConfirmMigration()?'review':'daily';
   select.onchange=()=>{S['migrationReviewer_'+S.role]=select.value==='review';p.classList.remove('show');closeModal();closeDrawer();render()};

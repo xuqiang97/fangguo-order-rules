@@ -2,12 +2,12 @@
 
 ## FANG-333 订单选物流规则
 
-2026-11-28 发布 **v2.17**。在规则首页可直接设置国内快递的首选和备选，或为 Temu 美国 Y2 选择成本最低的可用服务。订单详情先说明匹配结果和原因，展开可查完整记录；旧账号策略可在独立迁移样例中核对。
+2026-11-30 发布 **v2.18**。商家 Excel 新增订单按同一订单号的首行选快递，留空直接兜底。恢复排序、跳过共享分配及地区与尾程配置迁移见 PRD；[五项旧入口回归](FANG-333-订单选物流规则/订单选物流规则-PRD.md#legacy-entry-regression)可在原型的「原型说明 → 旧入口回归样例」中演练。
 
 - [系统现状](现状梳理.md#logistics-current-entries)按商家、工厂的旧入口查谁维护配置、订单在哪一步读取。
 - [订单选物流规则 PRD · 目标设计](FANG-333-订单选物流规则/订单选物流规则-PRD.md#target-design)从商家设偏好、工厂用资源写到订单上的结果解释。
 - [同一份 PRD · 存量迁移与切换](FANG-333-订单选物流规则/订单选物流规则-PRD.md#migration-cutover)按旧入口核对配置去向、在途订单和切换验收。
-- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.17，免登录） · [公开提交 631702c](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/631702c1b8a12a5dd315af41e1d69114476b7427)
+- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.18，免登录） · [公开提交 b67e48f](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/b67e48f891504281a026e7994cd44957c4d9059e)
 - [原型 HTML 源文件](FANG-333-订单选物流规则/订单选物流规则-原型.html)
 - 11 月 30 日研发评审可从[八项旧行为的代码依据](现状梳理.md#review-evidence-20261130)进入，再按[旧入口定位对应验收步骤](FANG-333-订单选物流规则/订单选物流规则-PRD.md#review-by-entry)。
 - v2.15 核查依据 · [Temu 首次预选的单模式范围与蓝马切页旧勾选](现状梳理.md#temu-tail-first-preview-mode-20261126)
