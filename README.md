@@ -9,6 +9,7 @@
 - [同一份 PRD · 存量迁移与切换](FANG-333-订单选物流规则/订单选物流规则-PRD.md#migration-cutover)按旧入口核对配置去向、在途订单和切换验收。
 - [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.17，免登录） · [公开提交 631702c](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/631702c1b8a12a5dd315af41e1d69114476b7427)
 - [原型 HTML 源文件](FANG-333-订单选物流规则/订单选物流规则-原型.html)
+- 11 月 30 日研发评审可从[八项旧行为的代码依据](现状梳理.md#review-evidence-20261130)进入，再按[旧入口定位对应验收步骤](FANG-333-订单选物流规则/订单选物流规则-PRD.md#review-by-entry)。
 - v2.15 核查依据 · [Temu 首次预选的单模式范围与蓝马切页旧勾选](现状梳理.md#temu-tail-first-preview-mode-20261126)
 - v2.13 核查依据 · [国内子单部分有号时改快递与仅预约](现状梳理.md#domestic-partial-waybill-20261126) · [网点双入口、候选组多仓及 PPY 父单结果](现状梳理.md#resource-tail-review-20261126) · [蓝马与 ERP 网页上传 Temu 原运单及回执](现状梳理.md#lanma-waybill-upload-20261126)
 - v2.12 核查依据 · [指定邮编的多店铺仓与双字段差异](现状梳理.md#tail-postal-warehouse-20261126) · [国内单首次设厂的快递取值](现状梳理.md#domestic-first-factory-20261126) · [蓝马尾程接入身份与提交服务](现状梳理.md#lanma-tail-config-20261126)
