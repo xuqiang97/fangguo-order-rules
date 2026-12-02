@@ -2,13 +2,13 @@
 
 ## FANG-333 订单选物流规则
 
-2026-11-30 发布 **v2.18**。商家 Excel 新增订单按同一订单号的首行选快递，留空直接兜底。恢复排序、跳过共享分配及地区与尾程配置迁移见 PRD；[五项旧入口回归](FANG-333-订单选物流规则/订单选物流规则-PRD.md#legacy-entry-regression)可在原型的「原型说明 → 旧入口回归样例」中演练。
+2026-12-02 发布研发评审稿 **v2.19**。已有工厂的国内单改厂时预览新厂兜底；Excel 新增分别说明普通快递和共享结果；商家 Shopify／Amazon 与 Temu 头程按各自入口解释首次预选。研发从[旧入口的写入与原运单保护](FANG-333-订单选物流规则/订单选物流规则-PRD.md#legacy-writer-protection)核对切换范围，测试从[现行代码依据](现状梳理.md#code-review-885)对照预期。
 
 - [系统现状](现状梳理.md#logistics-current-entries)按商家、工厂的旧入口查谁维护配置、订单在哪一步读取。
 - [订单选物流规则 PRD · 目标设计](FANG-333-订单选物流规则/订单选物流规则-PRD.md#target-design)从商家设偏好、工厂用资源写到订单上的结果解释。
 - [同一份 PRD · 存量迁移与切换](FANG-333-订单选物流规则/订单选物流规则-PRD.md#migration-cutover)按旧入口核对配置去向、在途订单和切换验收。
-- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.18，免登录） · [公开提交 b67e48f](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/b67e48f891504281a026e7994cd44957c4d9059e)
-- [原型 HTML 源文件](FANG-333-订单选物流规则/订单选物流规则-原型.html)
+- [在线预览订单选物流原型](https://xuqiang97.github.io/fangguo-order-logistics-rules-prototype/)（v2.19，免登录） · [公开提交 93ea74a](https://github.com/xuqiang97/fangguo-order-logistics-rules-prototype/commit/93ea74a66a91e6feec9817b39fbf0cdbe8899520)
+- [v2.19 原型 HTML 源文件](FANG-333-订单选物流规则/订单选物流规则-原型.html) · 商家「我的订单」可演练换厂。「原型说明 → 旧入口回归样例」可演练 Excel 导入与商家渠道首次预选。
 - 11 月 30 日研发评审可从[八项旧行为的代码依据](现状梳理.md#review-evidence-20261130)进入，再按[旧入口定位对应验收步骤](FANG-333-订单选物流规则/订单选物流规则-PRD.md#review-by-entry)。
 - v2.15 核查依据 · [Temu 首次预选的单模式范围与蓝马切页旧勾选](现状梳理.md#temu-tail-first-preview-mode-20261126)
 - v2.13 核查依据 · [国内子单部分有号时改快递与仅预约](现状梳理.md#domestic-partial-waybill-20261126) · [网点双入口、候选组多仓及 PPY 父单结果](现状梳理.md#resource-tail-review-20261126) · [蓝马与 ERP 网页上传 Temu 原运单及回执](现状梳理.md#lanma-waybill-upload-20261126)

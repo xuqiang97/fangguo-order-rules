@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>订单选物流规则 · v2.18 交互原型</title>
+<title>订单选物流规则 · v2.19 交互原型</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",Helvetica,Arial,sans-serif;font-size:13px;color:#303133;background:#f0f2f5;height:100vh;overflow:hidden}
@@ -324,6 +324,7 @@ let RULES=[
   {id:3,o:'shop',sc:'domestic',name:'马克杯/亚克力易碎品走顺丰',st:1,c:{model:{op:'in',v:['马克杯','亚克力立牌']}},a:{t:'opt',list:['顺丰','京东'],m:'order'},ov:0,hit:211,last:'2026-11-24 11:18',src:''},
   {id:4,o:'shop',sc:'domestic',name:'江浙沪（旧导入，未启用）',st:0,c:{region:{op:'in',v:['江苏省','浙江省','上海市']}},a:{t:'fixed',cp:'圆通'},ov:0,hit:0,last:'—',src:'国内地区优先配置'},
   {id:5,o:'shop',sc:'domestic',name:'港澳走顺丰',st:1,c:{region:{op:'in',v:['香港特别行政区','澳门特别行政区']}},a:{t:'fixed',cp:'顺丰'},ov:0,hit:0,last:'—',src:''},
+  {id:6,o:'shop',sc:'domestic',name:'广东拼多多店走韵达',st:1,c:{region:{op:'in',v:['广东省']},shop:{op:'in',v:[SHOPS[1]]},factory:{op:'in',v:['深圳一厂']}},a:{t:'fixed',cp:'韵达'},ov:0,hit:0,last:'—',src:'国内地区优先配置'},
   {id:11,o:'shop',sc:'head',name:'示例本土店 店铺走 UniUni',st:1,c:{factory:{op:'in',v:['深圳一厂']},shop:{op:'in',v:['TikTok-示例本土店']}},a:{t:'fixed',ch:'UniUni / US-Local'},ov:0,hit:88,last:'2026-11-24 09:30',src:'自动分配头程渠道规则'},
   {id:12,o:'shop',sc:'head',name:'邮编 01000-30000 走云途',st:1,c:{factory:{op:'in',v:['义乌印花厂']},zip:{mode:'range',a:'01000',b:'30000'}},a:{t:'fixed',ch:'云途 / YT-美国专线'},ov:0,hit:402,last:'2026-11-24 14:12',src:'自动分配头程渠道规则'},
   {id:13,o:'shop',sc:'head',name:'美东仓+USPS/UPS 尾程走燕文',st:1,c:{factory:{op:'in',v:['东莞定制厂']},wh:{op:'in',v:['美东仓','港盈美东仓-C']},tailch:{op:'in',v:['USPS','UPS']}},a:{t:'fixed',ch:'燕文 / YW-特惠'},ov:0,hit:57,last:'2026-11-22 18:00',src:'自动分配头程渠道规则'},
@@ -480,6 +481,9 @@ ORDERS.push({...ORDERS[0],no:'2611240012',cp:'圆通',src:'legacy',st:'待推送
 ORDERS.push({...ORDERS[0],no:'2611240013',cp:'中通',sup:'圆通',src:'rule',rule:'华北区走中通',ruleId:1,ruleVersion:'v3',request:'unknown',logisticsStage:'共享面单 · 取号待核',quotaReview:true});
 ORDERS.push({...ORDERS[0],no:'DEMO-D3',prov:'河北省',city:'石家庄市',dist:'长安区',addr:'河北省 石家庄市 长安区',oldRegion:{prov:'河北省',cp:'中通'}});
 const ME='示例商家甲', MYFAC='深圳一厂', TODAY='2026-11-26';
+const factoryChangeOrderNo='DEMO-CHANGE-01';
+ORDERS.push({...ORDERS[0],no:factoryChangeOrderNo,fac:'东莞定制厂',prov:'广东省',city:'广州市',dist:'天河区',addr:'广东省 广州市 天河区',awaitingPush:true,
+  lines:[1,2].map(i=>({no:factoryChangeOrderNo+'-'+i,fac:'东莞定制厂',cp:''}))});
 const bulkExampleShop='拼多多-批量范围示例店';
 const bulkOrderBase={...ORDERS[0],shop:bulkExampleShop};
 function newBulkExampleOrder(suffix,status){
@@ -913,7 +917,8 @@ function applyEngine(o,opt){
   o.matchPending='';o.branchPending=res.branchPending||'';o.resourceIssue=res.resourceIssue||null;
   Object.assign(o,{cp:res.cp,branch:res.branch,src:res.src,rule:res.rule,ruleId:res.ruleId,ruleVersion:res.ruleVersion,reason:res.reason,lock:0,op:'',trace:steps,traceAt:at});
   if(res.superAssigned){o.sup=res.sup;o.supProvider=res.supProvider}
-  if(o.lines){syncUnbookedLines(o);o.lastFirstFactory=false}
+  if(o.lines)syncUnbookedLines(o);
+  o.factoryFallbackApplied=false;
   if(o.ruleId)rememberHit(o,at,!opt?.seeded);
   const explanation=res.src==='none'?res.reason:SRC[res.src][0]+(res.rule&&res.src!=='fallback'?'「'+res.rule+'」':'');
   addEvt(o,`${(opt&&opt.why)||'自动匹配'}：${prior} → ${res.cp||'未匹配'}（${explanation}）${res.superNote?'；共享面单：'+res.superNote:''}`,at);return true;
@@ -1114,7 +1119,8 @@ function merchantHeadComparison(input){
       ${[['rule','仅看规则预选'],['manual','员工手选同一渠道'],['batch','批量填入同一渠道']].map(([key,label])=>`<option value="${key}" ${input===key?'selected':''} ${key!=='rule'&&!available?'disabled':''}>${label}</option>`).join('')}</select></label>
     <table class="mt12"><thead><tr><th>示例订单的店铺</th><th>规则预选及原因</th><th>最终待提交选择及来源</th></tr></thead><tbody>${rows}</tbody></table>
     <p class="small muted">仅对照此迁入渠道已保存的店铺条件组。人工或批量选择不增加规则命中次数，本示例不下单。</p>
-    ${merchant?'<button class="btn s" onclick="openHeadStoreRule()">编辑此商家渠道配置</button>':''}`;
+    ${merchant?'<button class="btn s" onclick="openHeadStoreRule()">编辑此商家渠道配置</button>':''}
+    <button class="btn s" onclick="openLegacyRegression('merchantChannel')">对照商家全程预约的首次预选</button>`;
 }
 const tiktokLabelCases = {
   current:{authorized:true, matched:true, verified:true, ready:false, reviewedAt:'', retrievedAt:''},
@@ -1335,7 +1341,7 @@ function renderRulesShop(){
     h+=toolbar(sc)+rulesTable(filterRules('shop',sc));
     const fr=S.viewFac!==MYFAC?[]:RULES.filter(r=>r.o==='factory'&&r.sc===sc&&(r.kind||'normal')==='normal'&&(!r.c.customer||(r.c.customer.op==='in'?r.c.customer.v.includes(ME):!r.c.customer.v.includes(ME))));
     h+=`<details class="rule-disclosure" ${S.factoryRuleInfoOpen?'open':''} ontoggle="S.factoryRuleInfoOpen=this.open"><summary>${head?'查看工厂头程配置（只读）':'查看工厂默认规则（只读）'}</summary>
-      <div class="ro-block"><div class="bar"><b>${head?'工厂头程配置（只读）':'工厂默认规则（只读）'}</b><span class="muted small">${head?'商家启用并引用该渠道时采用工厂条件。':'你的规则未选出快递时，系统继续查看工厂默认规则。'}</span>
+      <div class="ro-block"><div class="bar"><b>${head?'工厂头程配置（只读）':'工厂默认规则（只读）'}</b><span class="muted small">${head?'勾选使用工厂配置后，Temu／Shein 头程还须启用商家规则；Shopify／Amazon 全程读取可用渠道的工厂规则。':'你的规则未选出快递时，系统继续查看工厂默认规则。'}</span>
       <span class="sp"></span><select aria-label="查看哪家工厂的配置" class="sel" onchange="S.viewFac=this.value;render()">${FACTORIES.map(f=>`<option ${S.viewFac===f?'selected':''}>${f}</option>`).join('')}</select></div>${rulesTable(fr,{ro:1,hide:['customer'],empty:head?'所选工厂暂无可展示的头程配置':S.viewFac+' 没有对你生效的默认规则，继续按适用兜底顺序选择'})}
       ${head?'<button class="btn txt" onclick="crossLog(\'head\')">查看店铺甲、乙命中对照</button>':''}</div></details>`;
   }
@@ -1390,7 +1396,7 @@ function renderRulesFactory(){
   }else if(sc==='tail'){
     h+=tailRulesPage();
   }else if(sc==='head'||sc==='ae'||sc==='pf'){
-    const tip={head:'商家启用渠道并选择使用工厂配置时，按本厂条件预选头程。',ae:'按买家指定物流和目的国匹配本厂已开启的渠道。',pf:'为 TikTok 美国本土的合作物流预选服务，员工在下单弹窗逐单确认。'}[sc];
+    const tip={head:'本厂规则用于本厂预选，也可供获授权的商家引用。',ae:'按买家指定物流和目的国匹配本厂已开启的渠道。',pf:'为 TikTok 美国本土的合作物流预选服务，员工在下单弹窗逐单确认。'}[sc];
     h+=`<p class="rule-note">${tip}</p>`;
     if(sc==='ae')h+=`<div class="bar"><span>买家物流 A <span class="tag ${aeCutover?'t-g':'t-o'}">${aeCutover?'已切换至本页':'冲突组沿用旧规则'}</span></span><button class="btn s" onclick="aeLegacyGroup()">查看原配置</button><button class="btn s" onclick="aeMigrationReview()">${aeCutover?'查看切换记录':'核对并选择'}</button></div>`;
     h+=toolbar(sc)+rulesTable(filterRules('factory',sc));
@@ -4615,7 +4621,8 @@ function previewSetCp(orders,explicit=false){
         return {no:no+' / Y',before,after:cp,status:'已处理',reason:note};
       }
       Object.assign(o,{cp,src:'manual',lock:1,op:'订单操作员',rule:'',ruleId:null,ruleVersion:'',reason:'',matchPending:'',branch:before===cp?o.branch:'',branchPending:before===cp?o.branchPending:''});
-      if(o.lines){syncUnbookedLines(o);o.lastFirstFactory=false}
+      if(o.lines)syncUnbookedLines(o);
+      o.factoryFallbackApplied=false;
       addEvt(o,`订单操作员手动设置快递：${before||'未匹配'} → ${cp}，物流锁定`);
       return {no,before,after:cp,status:'已处理',reason:'手动设置并锁定'};
     });
@@ -4715,7 +4722,7 @@ function orderResultPanel(o){
     explanation=o.reason||'尚无匹配记录';
     if(o.firstFactoryCase&&!o.fac)primary='factory';
   }else if(o.lock)explanation=SRC[o.src][0]+'选择已锁定';
-  if(o.src==='fallback'&&o.lastFirstFactory)explanation=o.reason;
+  if(o.src==='fallback'&&o.factoryFallbackApplied)explanation=o.reason;
   const more=Object.entries(actions).filter(([key,html])=>html&&key!==primary).map(([,html])=>html).join('');
   return `<section class="order-decision ${!o.cp||o.matchPending?'needs-action':''}" aria-label="本单物流结果"><h3>${esc(title)}</h3><p>${esc(explanation)}</p>${o.sup?`<p>共享面单 · ${esc(o.sup)}${o.supProvider?' · '+esc(o.supProvider):''}</p>`:''}${next?`<p class="small muted">${esc(next)}</p>`:''}${actions[primary]||''}</section>
     <details class="order-fold"><summary>其他订单操作</summary><div class="bar">${more}</div></details>`;
@@ -4724,15 +4731,15 @@ function detail(no){
   const o=visibleOrders().find(x=>x.no===no);if(!o)return;const current=runEngine(o);
   const savedTrace=o.trace&&!o.lock&&!protectedReason(o);
   const steps=savedTrace?o.trace:current.steps;
-  const nowRes=current.res;const stale=!nowRes.incomplete&&!o.lastFirstFactory&&o.trace&&!o.lock&&!protectedReason(o)&&(nowRes.cp!==o.cp||nowRes.rule!==o.rule);
+  const nowRes=current.res;const stale=!nowRes.incomplete&&!o.factoryFallbackApplied&&o.trace&&!o.lock&&!protectedReason(o)&&(nowRes.cp!==o.cp||nowRes.rule!==o.rule);
   const taken=Boolean(protectedReason(o));
   openDrawer(`<div class="mh">订单详情 · ${o.no}<span class="x" onclick="closeDrawer()">×</span></div><div class="db">
   ${orderResultPanel(o)}
   <div class="kv"><span class="k">平台 / 店铺</span><span>${o.pf} / ${esc(o.shop)}</span><span class="k">推送工厂</span><span>${esc(o.fac||'未设置')}${o.firstFactoryCase&&o.awaitingPush?' · 尚未推厂':''}</span><span class="k">订单状态</span><span>${esc(o.st)}${o.logisticsStage?' · '+esc(o.logisticsStage):''}</span><span class="k">收货地址</span><span>${esc(o.addr)}</span>${o.branch||o.branchPending||o.src==='manual'&&o.cp&&!taken?`<span class="k">网点</span><span>${o.branch?(o.st==='已取号'?'原面单网点：':'预计网点：')+esc(o.branch):o.branchPending?'预计网点待核：'+esc(o.branchPending):'网点待取号时确定'}</span>`:''}<span class="k">物流来源</span><span><span class="tag ${SRC[o.src][1]}">${SRC[o.src][0]}</span> ${o.lock?'🔒 已锁定':''}</span></div>
   ${o.partialWaybill?partialWaybillDetails(o):''}
   ${o.materials?.length?'<p>商品材质：'+esc(o.materials.map(x=>x||'未提供').join('、'))+'</p>':''}
-  ${o.firstFactoryCase?`<h4>首次设厂 · ${esc(o.firstFactoryCase.sample)}</h4><p>拼多多同步时，未唯一绑定工厂，商品未指定工厂，店铺也无默认工厂。本例尚未解码，保持待整理，未推至工厂。</p>
-    <table id="firstFactoryLines"><thead><tr><th>单据</th><th>工厂</th><th>普通快递</th><th>运单号</th></tr></thead><tbody>${[o,...o.lines].map((l,i)=>`<tr><td>${i?'子单 '+i:'主单'} · ${esc(l.no)}</td><td>${esc(l.fac||'未设置')}</td><td>${esc(l.cp||'空')}</td><td>${esc(l.waybill||'无')}</td></tr>`).join('')}</tbody></table><p class="small muted">本次同步与首次设置工厂均不预约面单，不向平台标发。</p>`:''}
+  ${o.firstFactoryCase||o.no===factoryChangeOrderNo?`${o.firstFactoryCase?`<h4>首次设厂 · ${esc(o.firstFactoryCase.sample)}</h4><p>拼多多同步时，未唯一绑定工厂，商品未指定工厂，店铺也无默认工厂。本例尚未解码，保持待整理，未推至工厂。</p>`:'<h4>主单及子单物流</h4>'}
+    <table id="firstFactoryLines"><thead><tr><th>单据</th><th>工厂</th><th>普通快递</th><th>运单号</th></tr></thead><tbody>${[o,...o.lines].map((l,i)=>`<tr><td>${i?'子单 '+i:'主单'} · ${esc(l.no)}</td><td>${esc(l.fac||'未设置')}</td><td>${esc(l.cp||'空')}</td><td>${esc(l.waybill||'无')}</td></tr>`).join('')}</tbody></table>`:''}
   ${o.matchPending?`<p class="small muted">本次资料待核，保留${esc(o.cp||'未匹配')}；补齐后可重新匹配。</p>`:''}
   ${stale?`<div class="alert a-w">规则已有变化。按当前规则试算会选 ${esc(nowRes.cp||'未匹配')}${nowRes.rule?'（'+esc(nowRes.rule)+'）':''}，本单仍保留原结果。</div>`:''}
   ${o.addressNotice?`<div class="alert a-w"><div><b>普通面单 · 平台改址核对示例</b><br>旧流程会直接申请新号，旧运单可能仍有效。请先核对旧号的作废凭据和新申请的受理结果。当前号为空时仍需核对两笔记录。<br>待核期间暂停重办及使用旧址面单发货。晚到回执按原请求登记，新号须核对地址和归属，平台标发结果另查平台回执。</div></div>`:''}
@@ -4776,37 +4783,53 @@ function withdrawDemoOrders(){
     S.sel.clear();merchantAllSelected=false;render();orderOutcome('取消推送',rows);
   };
 }
-function firstFactoryPlan(o,factory){
-  const candidates=o.firstFactoryCase.emptyFactory===factory?[]:orderFallback(o.cust,factory,o.pf);
-  const winner=candidates.find(c=>c.virtual||!avail(c.cp,{...o,fac:factory}));
-  return {cp:winner?.cp||'',reason:winner?'按目标厂的'+o.pf+'兜底顺序取首个合资格快递':'目标厂没有本店可用的'+o.pf+'快递，普通快递留空'};
+function factoryLogisticsPlan(order,target){
+  const next={...order,fac:target};
+  const lines=order.lines||[];
+  const protectedLine=lines.some(line=>line.waybill||line.lock||['手动','导入','平台指定','历史来源待核','manual','import'].includes(line.source||line.src)||protectedReason({...line,src:line.src||line.source}));
+  if(order.partialWaybill||protectedLine){
+    const unbooked=lines.filter(line=>!line.waybill).map(line=>line.id||line.no).filter(Boolean);
+    const scope=unbooked.length?'，无法单独修改无号子单 '+unbooked.join('、'):'';
+    return {mode:'protected',cp:order.cp||'',reason:'子单已有运单、锁定选择或待核结果。本入口按整单换厂'+scope+'。仅变更订单工厂；各子单原物流、运单与原请求关联保留，履约归属待核'};
+  }
+  const protection=protectedReason(order);
+  if(protection)return {mode:'protected',cp:order.cp||'',reason:protection+'。仅变更订单工厂，原物流与请求关联保留，履约归属按原记录核对'};
+  const first=!order.fac&&Boolean(order.firstFactoryCase);
+  if(!order.lock&&(first||DOM_PF.includes(order.pf))){
+    const rows=order.firstFactoryCase?.emptyFactory===target?[]:orderFallback(order.cust,target,order.pf);
+    const winner=rows.find(row=>row.virtual||!avail(row.cp,next));
+    const reason=winner?'按'+target+'在'+order.pf+'的兜底顺序，取首个合资格快递':'目标厂没有本店可用的'+order.pf+'快递，普通快递留空';
+    const estimate=winner&&!first&&!winner.virtual?estimateBranch(next,winner.cp):{};
+    return {mode:first?'first':'fallback',cp:winner?.cp||'',branch:winner?.virtual?'虚拟网点（仅占位）':estimate.branch||'',
+      branchPending:estimate.pending||'',reason:reason+'；本次不重跑地区或工厂默认规则'};
+  }
+  if(order.lock&&!avail(order.cp,next)){
+    const estimate=estimateBranch(next,order.cp);
+    return {mode:'locked',cp:order.cp,branch:estimate.branch||'',branchPending:estimate.pending||'',reason:'原锁定快递在新工厂可用，保持原选择'};
+  }
+  const {res}=runEngine(next,{unlock:1});
+  return {mode:'rematch',cp:res.incomplete?order.cp||'':res.cp||'',src:res.src,ruleId:res.ruleId,ruleVersion:res.ruleVersion,
+    branch:res.branch,branchPending:res.branchPending,reason:res.incomplete?'资料待核，保留原选择：'+res.reason:
+      (order.lock?'原锁定快递在新工厂不可用，解除锁定后重新匹配':'按新工厂资源重新匹配')};
 }
-function applyFirstFactory(o,factory,plan){
-  const before=o.cp||'空',time=nowStr();
-  const message='首次设置 '+factory+'：主单和 '+o.lines.length+' 张子单普通快递 '+before+' → '+(plan.cp||'空')+'。'+plan.reason+'；本次不重跑地区规则，状态仍为'+o.st+'。';
-  Object.assign(o,{fac:factory,cp:plan.cp,branch:'',branchPending:'',matchPending:'',src:plan.cp?'fallback':'none',rule:'',ruleId:null,ruleVersion:'',reason:plan.reason,lastFirstFactory:true,awaitingPush:true,
-    traceAt:time,trace:[{cls:plan.cp?'ok':'warn',tt:'首次设厂按目标厂兜底顺序选择',td:message}]});
-  syncUnbookedLines(o);addEvt(o,'商家员工确认 · '+message+' 未推厂，新增预约及平台标发请求均为 0。',time);
+function changeOrderFactory(order,factory,plan){
+  const before=order.cp||'空',oldFactory=order.fac||'未设置工厂';
+  Object.assign(order,{fac:factory,awaitingPush:true,factoryReceived:false});
+  if(plan.mode==='first'||plan.mode==='fallback'){
+    Object.assign(order,{cp:plan.cp,branch:plan.branch,branchPending:plan.branchPending,matchPending:'',resourceIssue:null,
+      src:plan.cp?'fallback':'none',rule:'',ruleId:null,ruleVersion:'',reason:plan.reason,factoryFallbackApplied:true});
+    order.traceAt=nowStr();
+    order.trace=[{cls:plan.cp?'ok':'warn',tt:'按目标工厂和平台取兜底',td:plan.reason+'。'+before+' → '+(plan.cp||'空')}];
+    syncUnbookedLines(order);
+  }else if(plan.mode==='locked'){
+    Object.assign(order,{branch:plan.branch,branchPending:plan.branchPending,factoryFallbackApplied:false});
+    syncUnbookedLines(order);
+  }else if(plan.mode==='rematch'){
+    applyEngine(order,{unlock:1,why:plan.reason});
+  }
+  const message=oldFactory+' → '+factory+'；普通快递 '+before+' → '+(order.cp||'空')+'。'+plan.reason;
+  addEvt(order,'商家员工确认：'+message+'。本次新增预约及平台标发请求均为 0。');
   return message;
-}
-function changeOrderFactory(o,factory){
-  const old=o.fac,oldCp=o.cp;o.fac=factory;o.awaitingPush=true;o.factoryReceived=false;addEvt(o,'工厂由 '+old+' 更换为 '+factory);
-  if(o.lines)syncUnbookedLines(o);
-  const protectedResult=protectedReason(o);
-  if(protectedResult){const msg=protectedResult+'，保留原结果与请求关联';addEvt(o,msg);return msg}
-  if(o.lock){
-    const failure=avail(o.cp,o);
-    if(!failure){
-      const estimate=estimateBranch(o,o.cp);
-      o.branch=estimate.branch;
-      o.branchPending=estimate.branch?'':[estimate.pending,'取号时确定'].filter(Boolean).join('，');
-      const msg=o.cp+' 在新工厂可用，保持不变；'+(o.branch?'新厂预计网点：'+o.branch:'新厂预计网点待核：'+o.branchPending);
-      addEvt(o,msg);return msg;
-    }
-    applyEngine(o,{unlock:1,why:'原快递在新工厂不可用（'+failure+'），已解除锁定并重新匹配'});
-  }else applyEngine(o,{why:'更换工厂后自动重新匹配'});
-  if(o.matchPending)return '工厂已更换，物流资料待核：'+o.matchPending+'；保留'+(o.cp||'未匹配');
-  return '按新工厂重新匹配：'+(oldCp||'未匹配')+' → '+(o.cp||'未匹配');
 }
 function changeFac(no){
   if(S.role!=='shop')return;
@@ -4817,39 +4840,51 @@ function changeFac(no){
   const title=first?'设置工厂':'更换工厂';
   openModal(`<div class="mh">${title} · ${no||orders.length+' 单'}<span class="x" onclick="closeModal()">×</span></div><div class="mb">
     <div class="frm"><label for="nf">目标工厂</label><select class="sel" id="nf">${options.map(f=>`<option>${esc(f)}</option>`).join('')}</select></div>
-    ${first?'<p>首次设厂按目标工厂和订单平台取兜底快递。请核对下列变化，再确认写入主单和子单。未推厂，不产生预约或标发请求。</p>':''}
-    <table><thead><tr><th>订单 / 当前工厂</th>${first?'<th>普通快递变化</th>':''}<th>资格及物流处理</th></tr></thead><tbody id="nfPreview"></tbody></table>
-    </div><div class="mf"><button class="btn" onclick="closeModal()">取消</button><button class="btn p" id="nfOk">${first?'确认设置工厂':'确定'}</button></div>`);
+    <p>请核对普通快递的变化。确认本次设置只更新订单，不预约面单或向平台标发。</p>
+    <p id="nfNotice" role="status"></p>
+    <table><thead><tr><th>订单 / 当前工厂</th><th>普通快递变化</th><th>原因</th></tr></thead><tbody id="nfPreview"></tbody></table>
+    </div><div class="mf"><button class="btn" onclick="closeModal()">取消</button><button class="btn p" id="nfOk">确认${title}</button></div>`);
   let preview;
-  function draw(){
-    const target=$('#nf').value;
-    preview=orders.map(o=>{
-      const reason=factoryChangeReason(o)||(o.fac===target?'已是目标工厂':'');
-      const plan=!reason&&!o.fac&&o.firstFactoryCase?firstFactoryPlan(o,target):null;
-      return {no:o.no,factory:o.fac,st:o.st,cp:o.cp,reason,plan};
-    });
-    $('#nfPreview').innerHTML=preview.map((p,i)=>{
-      const o=orders[i];
-      const effect=p.plan?'主单及 '+o.lines.length+' 张子单：'+(p.cp||'空')+' → '+(p.plan.cp||'空'):p.reason?'保留原值':'按原换厂流程';
-      return `<tr><td>${esc(p.no)}<div class="small muted">${esc(p.factory||'未设置工厂')}</div></td>${first?'<td>'+esc(effect)+'</td>':''}<td>${esc(p.reason||(p.plan?p.plan.reason+'；本次不重跑地区规则':protectedReason(o)||(o.lock?'原锁定快递在新工厂可用时保留':'按新工厂重新匹配')))}</td></tr>`;
-    }).join('');
-    $('#nfOk').disabled=preview.every(p=>p.reason);
-  }
-  $('#nf').onchange=draw;draw();
-  $('#nfOk').onclick=()=>{
-    const factory=$('#nf').value;
-    if(!FACTORIES.includes(factory)||S.role!=='shop')return;
+  function readRows(target){
     const visible=new Map(visibleOrders().map(o=>[o.no,o]));
-    const rows=preview.map(p=>{
-      const o=visible.get(p.no);
-      let reason=p.reason||(!o?'订单已不在当前操作范围':factoryChangeReason(o)||(o.fac!==p.factory?'工厂已变更，请刷新':o.fac===factory?'已是目标工厂':''));
-      if(p.plan&&!reason&&(o.cp!==p.cp||o.st!==p.st||firstFactoryPlan(o,factory).cp!==p.plan.cp))reason='订单或目标厂快递已变化，请重新预览后确认';
-      if(reason&&o)addEvt(o,title+' · 跳过：'+reason);
-      const result=reason||(p.plan?applyFirstFactory(o,factory,p.plan):changeOrderFactory(o,factory));
-      return {no:p.no,before:p.factory||'未设置工厂',reason:result,after:o?.fac||p.factory||'未设置工厂',status:reason?'跳过':'已处理'};
+    return orders.map(original=>{
+      const order=visible.get(original.no);
+      if(!order)return {no:original.no,reason:'订单已不在当前操作范围'};
+      const reason=factoryChangeReason(order)||(order.fac===target?'已是目标工厂':'');
+      const lines=(order.lines||[]).map(line=>[line.no||line.id,line.fac,line.cp,line.waybill,line.source||line.src,line.lock,line.request]);
+      return {no:order.no,target,factory:order.fac,st:order.st,cp:order.cp||'',src:order.src,lock:order.lock,request:order.request,
+        waybill:order.waybill,lines,reason,plan:reason?null:factoryLogisticsPlan(order,target)};
+    });
+  }
+  function draw(message=''){
+    preview=readRows($('#nf').value);
+    $('#nfNotice').textContent=message;
+    $('#nfPreview').innerHTML=preview.map(row=>{
+      const scope=row.plan&&row.plan.mode!=='protected'&&row.lines.length?'主单及 '+row.lines.length+' 张子单：':'';
+      const effect=row.plan?scope+(row.cp||'空')+' → '+(row.plan.cp||'空'):'保留原值';
+      return `<tr><td>${esc(row.no)}<div class="small muted">${esc(row.factory||'未设置')}</div></td><td>${esc(effect)}</td><td>${esc(row.reason||row.plan.reason)}</td></tr>`;
+    }).join('');
+    $('#nfOk').disabled=preview.every(row=>row.reason);
+  }
+  $('#nf').onchange=()=>draw();draw();
+  $('#nfOk').onclick=()=>{
+    const target=$('#nf').value;
+    if(!FACTORIES.includes(target)||S.role!=='shop')return;
+    const latest=readRows(target);
+    if(latest.some((row,i)=>!preview[i].reason&&!row.reason&&JSON.stringify(row)!==JSON.stringify(preview[i]))){
+      draw('订单或目标厂快递已变化，请核对更新后的预览，再次确认。');
+      return;
+    }
+    const visible=new Map(visibleOrders().map(o=>[o.no,o]));
+    const rows=latest.map((row,i)=>{
+      const order=visible.get(row.no);
+      const reason=preview[i].reason||row.reason;
+      if(reason&&order)addEvt(order,title+' · 跳过：'+reason);
+      const result=reason||changeOrderFactory(order,target,row.plan);
+      return {no:row.no,before:preview[i].factory||'未设置工厂',after:order?.fac||preview[i].factory||'未设置工厂',status:reason?'跳过':'已处理',reason:result};
     });
     closeModal();render();
-    if(no){detail(no);toast(rows[0].reason)}else{S.sel.clear();merchantAllSelected=false;render();orderOutcome(title,rows,first?'逐单核对首次设厂及换厂资格':'逐单核对换厂资格')}
+    if(no){detail(no);toast(rows[0].reason)}else{S.sel.clear();merchantAllSelected=false;render();orderOutcome(title,rows,'逐单核对设厂及换厂资格')}
   };
 }
 function editAddr(no){
@@ -4909,7 +4944,7 @@ function doUndo(){if(UNDO){const notice=UNDO();UNDO=null;render();toast(notice||
 /* 旧入口回归使用独立的订单和请求副本，便于对照来源与下游入参。 */
 const legacyCases={
   excel:'Excel 新增订单', manual:'手工单与批量建单', switches:'工厂面单和超级快递开关',
-  sender:'普通面单发件资料', open:'开放接口建单的原物流', cross:'尾程预选交给下单'
+  sender:'普通面单发件资料', open:'开放接口建单的原物流', cross:'尾程预选交给下单', merchantChannel:'商家渠道首次预选'
 };
 function legacySelect(id,label,choices,value){
   return `<label>${esc(label)} <select class="sel" id="${id}">${choices.map(([key,text])=>`<option value="${esc(key)}" ${key===value?'selected':''}>${esc(text)}</option>`).join('')}</select></label>`;
@@ -4924,7 +4959,7 @@ function openLegacyRegression(kind='excel'){
     <section id="legacyForm"></section><div id="legacyOutput" class="alert a-i" role="status" aria-live="polite"></div></div>
     <div class="mf"><button class="btn" onclick="closeModal()">关闭</button></div>`,'xl');
   $('#legacyCase').onchange=e=>openLegacyRegression(e.target.value);
-  ({excel:legacyExcel,manual:legacyManual,switches:legacySwitches,sender:legacySender,open:legacyOpenOrder,cross:legacyPlacement})[kind]();
+  ({excel:legacyExcel,manual:legacyManual,switches:legacySwitches,sender:legacySender,open:legacyOpenOrder,cross:legacyPlacement,merchantChannel:legacyMerchantChannel})[kind]();
 }
 function legacyOutput(text){$('#legacyOutput').innerText=text}
 function legacyFixtureFallback(){
@@ -4935,9 +4970,10 @@ function legacyExcel(){
   // 固定测试资源，其他原型页面编辑的排序、地区规则不影响本反例。
   const carriers=['中通','顺丰'];
   const choices=[['','留空'],['顺丰','顺丰'],['中通','中通'],['未知名称','无法识别的名称']];
-  const store=new Map([['已有单',{cp:'韵达'}]]);
-  $('#legacyForm').innerHTML=`<p>商家订单列表 › 导入订单。样本为广东订单，地区规则选顺丰，本商家、工厂、平台的可用兜底首项为中通。</p>
-    <p>${legacySelect('legFallbackScope','本单的可用兜底',[['zto','中通在首位'],['none','没有可用快递']],'zto')}</p>
+  const store=new Map([['已有单',{cp:'韵达',shared:''}]]);
+  $('#legacyForm').innerHTML=`<p>商家订单列表 › 导入订单。本例的两行都是拼多多广东订单，地区规则选顺丰，本厂该平台兜底首选中通。</p>
+    <p>${legacySelect('legFallbackScope','本单的可用兜底',[['zto','中通在首位'],['none','没有可用快递']],'zto')}
+    ${legacySelect('legExcelShare','超级快递',[['eligible','开关开启，有效共享圆通'],['off','开关关闭'],['none','开关开启，无有效共享']],'eligible')}</p>
     <table><thead><tr><th>Excel 行</th><th>订单号</th><th>快递名</th></tr></thead><tbody>
     ${[0,1].map(i=>`<tr><td>${i+1}</td><td>${legacySelect('legId'+i,'',[['A','新单 A'],['B','新单 B'],['已有单','已有单']], 'A')}</td><td>${legacySelect('legCp'+i,'',choices,i?'顺丰':'')}</td></tr>`).join('')}
     </tbody></table><p><button class="btn" id="legacyPreview">预览主子单</button> <button class="btn p" id="legacySave">模拟导入</button></p>`;
@@ -4950,32 +4986,72 @@ function legacyExcel(){
     }
     const result=[];
     for(const [id,rows] of groups){
-      if(store.has(id)){result.push(`${id} · 订单号相同，保留原快递 ${store.get(id).cp||'空'}`);continue}
+      if(store.has(id)){
+        const previous=store.get(id);
+        result.push(`${id} · 订单号相同，保留原普通快递 ${previous.cp||'空'}，原共享快递 ${previous.shared||'空'}`);
+        continue;
+      }
       const name=rows[0].raw;
       const fallback=$('#legFallbackScope').value==='zto'?legacyFixtureFallback():'';
       const cp=name===''?fallback:(carriers.includes(name)?name:'');
-      let source=cp?'导入，已锁定':'名称未识别，未匹配，无导入锁';
-      if(name==='')source=cp?'兜底顺序，无导入锁':'兜底无可用快递，未匹配，无导入锁';
-      result.push(`${id} · 读取第 ${rows[0].index} 行 · 主单 ${cp||'空'} · ${rows.map(r=>'子单（第 '+r.index+' 行）'+(cp||'空')).join(' / ')} · ${source}`);
-      if(save)store.set(id,{cp});
+      let source=cp?'导入，已锁定':'名称未识别，无导入锁，请核对普通快递';
+      if(name==='')source=cp?'兜底顺序，无导入锁，未评估地区规则':'兜底无可用快递，无导入锁，请核对本厂该平台的可用快递';
+      const shareCase=$('#legExcelShare').value;
+      const shared=shareCase==='eligible'?'圆通':'';
+      const shareSource={eligible:'商家在拼多多的有效共享',off:'商家已关闭超级快递',none:'未查到有效共享'}[shareCase];
+      result.push(`${id} · 读取第 ${rows[0].index} 行 · 普通快递：主单 ${cp||'空'} · ${rows.map(r=>'子单（第 '+r.index+' 行）'+(cp||'空')).join(' / ')} · ${source}\n共享快递：${shared||'空'}（${shareSource}）`);
+      if(save)store.set(id,{cp,shared});
     }
-    legacyOutput((save?'模拟导入结果':'预览结果')+'\n'+result.join('\n'));
+    legacyOutput((save?'模拟导入结果':'预览结果')+'\n'+result.join('\n')+'\n本次取号 0 次，平台标发 0 次。');
   }
   $('#legacyPreview').onclick=()=>run(false);$('#legacySave').onclick=()=>run(true);
   $('#legacyForm').onchange=()=>run(false);run(false);
+}
+function legacyMerchantChannel(){
+  const modes=[['shopify','Shopify 全程'],['amazon','Amazon 全程'],['temu','Temu 半托美国头程'],['shein','Shein 半托头程']];
+  $('#legacyForm').innerHTML=`<p>甲、乙两店各有一张待发货订单。唯一渠道 X 的工厂规则已启用，仅匹配乙店。商家自己的规则仅匹配甲店。两店均无既有渠道或匹配的邮编。</p>
+    <p>${legacySelect('legChannelMode','商家入口',modes,'shopify')}
+    ${legacySelect('legChannelScope','渠道资格',[['eligible','订单与 X 同厂，授权有效'],['otherFactory','订单属于另一工厂'],['revoked','商家的渠道授权已撤销']],'eligible')}</p>
+    <p>${legacyCheck('legUseFactory','使用工厂配置',true)}　${legacyCheck('legMerchantRule','启用商家自己的规则',false)}</p>
+    <p><button type="button" class="btn" id="legChannelPreview">查看首次预选</button></p>`;
+  function draw(){
+    const mode=$('#legChannelMode').value, scope=$('#legChannelScope').value;
+    const useFactory=$('#legUseFactory').checked, merchantEnabled=$('#legMerchantRule').checked;
+    const fullLeg=mode==='shopify'||mode==='amazon';
+    const eligible=scope==='eligible';
+    const factoryRule=useFactory&&(fullLeg||merchantEnabled);
+    const ruleActive=factoryRule||merchantEnabled;
+    let basis=factoryRule?'工厂规则（已启用，仅乙店）':merchantEnabled?'商家规则（已启用，仅甲店）':'商家规则已停用';
+    if(!eligible)basis=scope==='otherFactory'?'订单工厂与渠道 X 所属厂不同':'商家已无使用渠道 X 的授权';
+    const target=factoryRule?'乙店':'甲店';
+    const rows=['甲店','乙店'].map(shop=>{
+      const hit=eligible&&ruleActive&&shop===target;
+      let reason=basis;
+      if(eligible&&ruleActive)reason=hit?(factoryRule?'命中工厂规则':'命中商家规则'):'店铺和邮编均未命中';
+      return `<tr><td>${shop}</td><td>${hit?'X':'空'}</td><td>${reason}</td></tr>`;
+    }).join('');
+    const entry=fullLeg?'商家订单列表 › 更多 › 预约三方面单':'商家发货台 › 头程预选';
+    $('#legacyOutput').innerHTML=`<p>${entry} · ${basis}</p>
+      <table><thead><tr><th>店铺</th><th>首次预选渠道</th><th>依据</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="small">${eligible?'未预选的订单可手动选择可用渠道。':'两单均无可用渠道 X，请先核对渠道资格。'} 本次下单 0 次。</p>`;
+  }
+  $('#legChannelPreview').onclick=draw;
+  $('#legacyForm').onchange=draw;
+  draw();
 }
 function legacyManual(){
   const regionRule={'广东省':'顺丰'};
   $('#legacyForm').innerHTML=`<p>样本中可用兜底首项是中通。分别从两个旧建单入口选择相同地址，再改选快递并提交。</p>
     <p>${legacySelect('legManualRoute','建单入口',[['single','手工单'],['batch','批量单']],'single')} ${legacySelect('legAddress','地区',[['广东省','广东省（地区命中）'],['福建省','福建省（无地区规则）']],'广东省')}</p>
-    <p>${legacySelect('legManualChoice','本次操作',[['suggested','保留页面预选'],['韵达','手选韵达'],['blank','清空提交值']],'suggested')} <button class="btn p" id="legManualSubmit">模拟提交</button></p>`;
+    <p>${legacySelect('legManualChoice','本次操作',[['suggested','保留页面预选'],['same','手动选定同一家快递'],['韵达','手选韵达'],['blank','清空提交值']],'suggested')} <button class="btn p" id="legManualSubmit">模拟提交</button></p>`;
   function run(submit){
     const region=$('#legAddress').value,suggest=regionRule[region]||legacyFixtureFallback(),choice=$('#legManualChoice').value;
-    const sent=choice==='suggested'?suggest:choice==='blank'?'':choice;
+    const sent=choice==='suggested'||choice==='same'?suggest:choice==='blank'?'':choice;
     const orders=$('#legManualRoute').value==='batch'?['批量单 A','批量单 B']:['手工单 A'];
     const accepted=sent||legacyFixtureFallback();
-    const preview=`地址预选 ${suggest}（${regionRule[region]?'地区命中':'兜底顺序'}）· 表单提交值 ${sent||'空'}`;
-    legacyOutput(orders.map(id=>id+' · '+preview+(submit?` · 主单 ${accepted}，子单 ${accepted}（${sent?choice==='suggested'?'沿用预选':'人工改选':'按工厂、平台兜底'}）`:'')).join('\n'));
+    const preview=`地址预选 ${suggest}（${regionRule[region]?'地区命中':'页面候选首项'}）· 表单提交值 ${sent||'空'}`;
+    const source=choice==='suggested'?'沿用预选，无手动锁':choice==='blank'?'按本商家、工厂、平台兜底，无手动锁':'员工明确手选，已加手动锁';
+    legacyOutput(orders.map(id=>id+' · '+preview+(submit?` · 主单 ${accepted}，子单 ${accepted}（${source}）`:'')).join('\n'));
   }
   $('#legManualSubmit').onclick=()=>run(true);$('#legacyForm').onchange=()=>run(false);run(false);
 }
@@ -5056,10 +5132,10 @@ const accountMigrationSample=new URLSearchParams(location.search).get('sample')=
 if(!accountMigrationSample){
   tailMigrationChoice.shop={mode:'Temu半托',policy:'成本最低',groupSource:'全部可用仓和服务',actor:'示例商家管理员',at:'2026-11-25 14:00'};
 }
-const NOTES=`<h4>原型说明 · v2.18</h4><p>默认商家样例已统一 Temu 半托配置，从「跨境尾程」可新建美国 Y2 规则。右下可切换商家和工厂。示例数据只在当前窗口生效。</p>
+const NOTES=`<h4>原型说明 · v2.19</h4><p>默认商家样例已统一 Temu 半托配置，从「跨境尾程」可新建美国 Y2 规则。右下可切换商家和工厂。示例数据只在当前窗口生效。</p>
   <p>${accountMigrationSample?'当前为旧账号待核样例。<a href="?" target="_blank" rel="noopener">另开日常规则样例</a>':'要核对员工 A、B 的原策略或演练切换，可<a href="?sample=account-migration" target="_blank" rel="noopener">另开旧账号待核样例</a>。'}</p>
   <h4>迁移和订单验收入口</h4><ul>
-  <li>商家端「我的订单」可以分别查看待推送、工厂待审和生产中订单的换厂资格。规则改名后，点命中数可找到原订单，在详情查看命中时的名称和版本。</li>
+  <li>商家端「我的订单」搜索 DEMO-CHANGE-01，点东莞定制厂，预览换至深圳一厂后的快递，确认后可查主单、子单和日志。待推送、工厂待审和生产中的换厂资格可在对应订单上核对。</li>
   <li>将下方「迁移身份演示」切到本端迁移经办，再打开「查看迁移报告」，可按来源核对正常订单和历史异常组。</li>
   <li>在商家迁移报告点「核对苏州地区冲突」，可比较两条记录，暂缓或确认后再查看报告、导出结果。</li>
   <li>在 Temu 尾程展开「核对预选和迁移示例」，点「核对标签与站点拆分」逐格比较旧新策略。成本、时效规则行的「更多」可核对本条报价。</li>
